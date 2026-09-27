@@ -1,42 +1,68 @@
 # float-financial-analytics
 
-A NousViz plugin scaffold. After running `scripts/new-plugin.sh` from the parent guide repo, this README is renamed for your plugin and you start editing.
-
-This file is what operators read when they look at your plugin's GitHub page or marketplace listing. Replace this paragraph with what your plugin actually does.
+A NousViz plugin that brings your Float Financial (floatfinancial.com) spend data into NousViz: card spend, the account ledger, bills and payments, and reimbursements, on one read-only Overview.
 
 ---
 
 ## What this plugin does
 
-(Describe the use case in 2-3 paragraphs. Who is this for, what does it pull in, what does it surface.)
+Every 6 hours it reads the [Float Public API](https://docs.floatfinancial.com) with one API token and stores the results in Postgres:
+
+- **Card transactions**: merchant, category, card, person, team, receipts, review, compliance and accounting stage
+- **Account transactions**: top-ups, withdrawals, cashback, interest, FX and bill-pay movements
+- **Bills and payments**: status, payee, due date and amount
+- **Reimbursements**: approval and payment state
+- **Reference data**: accounts (with a daily balance snapshot), cards, users, teams and vendors
+
+It is **read-only**: it only issues GET requests and never changes anything in Float. It is also **multi-currency safe**: amounts are stored in Float's exact minor units (`*_minor`) plus a major-unit `amount`, and every total is grouped by currency.
 
 ---
 
 ## Setup
 
-1. **Install** via NousViz's "Add private plugin" flow with the SSH URL of this repo.
-2. **Configure connection** on the Settings tab. Paste API key + base URL (default works for production).
-3. **Test connection** — click the action button. You should see a success toast.
-4. **Run sync** — click the action button. Wait ~30 seconds for the first sync to complete.
-5. **Trust frontend** — if a banner appears, click "Trust this plugin" then hard-refresh.
+1. **Install** via NousViz's "Install from Git" flow with `git@github.com:statsdroneadmin/plugin-float-financial-analytics.git` (needs a per-repo deploy key, see below).
+2. **Trust frontend**: click "Trust this plugin" when the banner appears, then hard-refresh.
+3. **Save your Float API token** on the Settings tab.
+4. **Test connection**: shows how many Float accounts the token can see.
+5. **Run sync**: the first run pulls up to `history_days` (default 730) of history.
 
-The setup checklist on the plugin page guides you through these steps.
+| Setting | Default | Meaning |
+|---|---|---|
+| `api_token` | (required) | Float API token. Stored encrypted. |
+| `history_days` | 730 | How far back the first sync goes. Raising it later backfills the gap on the next run. |
+| `resync_days` | 60 | Float can only filter by creation date, so each run re-reads this many recent days to catch review, export and payment changes. |
 
 ---
 
-## Modules / Tabs
+## Overview tab
 
-- **Overview** — KPI tiles, items-by-category chart, recent items table.
+- Counts that need action: missing receipts, in review, not compliant, overdue or soon-due bills, reimbursements awaiting approval
+- Trend cards per currency: net card spend, payments sent, reimbursements submitted
+- 24-month net card spend, one chart per currency
+- Float account balances
+- Spend by merchant, category, team and person (last 90 days)
+- Transactions needing attention, unpaid bills, open reimbursements, ledger by movement type, cards, recent transactions
 
-(Add more sections as you add tabs.)
+**Net card spend** = CAPTURE minus REFUND, using `ABS()` so the result is right whichever sign Float puts on refunds.
 
 ---
 
 ## Data
 
-- Imports into `floa_items` (rename to fit your domain) on a 6-hourly cron.
-- Sync is idempotent — running it twice produces the same state.
-- Schema in `storage/migrations/`.
+| Table | Source | Refresh |
+|---|---|---|
+| `float_card_transactions` | `/v1/card-transactions` | window on `created_at` |
+| `float_account_transactions` | `/v1/account-transactions` | window on `created_at` |
+| `float_bills` | `/v1/bills` | window on `created_at` |
+| `float_payments` | `/v1/payments` | window on `created_at` |
+| `float_reimbursements` | `/v1/reimbursements` | window on `created_at` |
+| `float_accounts`, `float_cards`, `float_users`, `float_teams`, `float_vendors` | matching `/v1/*` list | full re-read |
+| `float_account_balance_daily` | copied from `float_accounts` | one row per account per day, starting at install |
+| `float_sync_state` | plugin | backfill watermarks + last run summary |
+
+Every table keeps the full API record in `raw` (JSONB). The sync is idempotent (upsert on Float's id). A dataset the token can't read is recorded in the run's `errors` and the rest still sync.
+
+The API contract is vendored at `docs-float-api/float-openapi-v1.json` (fetched 2026-09-27 from `GET https://api.floatfinancial.com/v1/openapi`).
 
 ---
 

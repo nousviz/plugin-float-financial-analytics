@@ -1,118 +1,514 @@
-# dashboards/overview.yaml — Overview tab for float-financial-analytics.
+# dashboards/overview.yaml — consolidated Float Financial Overview.
 #
-# Demonstrates one of every common panel type:
-#   - stat       — numeric KPI tile
-#   - bar_chart  — declarative bar chart
-#   - table      — read-only paginated table (no sort/filter/search)
-#   - custom     — plugin-shipped React widget (frontend.components)
-#
-# Reference: docs/04-dashboards-declarative.md
+# Conventions used by every query here:
+# - Money is never summed across currencies: every money aggregate groups
+#   by `currency`.
+# - Net card spend = CAPTURE minus REFUND, computed with ABS() so it is right
+#   whichever sign Float uses on refunds (not yet verified live; PLAN.md).
+# - Card spend is bucketed on transacted_at (falls back to created_at).
+# - Stat tiles are counts only (single numbers can't carry a currency).
 
 title: Overview
 db_engine: postgres
-refresh_seconds: 60
+refresh_seconds: 120
 
 panels:
 
-  # ── KPI tiles ─────────────────────────────────────────────────────────────
-  # `stat` panels coerce values to numeric — never return TEXT here or you'll
-  # render "NaN". See appendix-gotchas.md G-14.
+  # ── Row 0-1: counts that need action ─────────────────────────────────────
 
-  - id: total_items
+  - id: st_tx_mtd
     type: stat
-    label: Total items
-    query: SELECT count(*) AS value FROM floa_items
+    label: Card transactions this month
+    position: { row: 0, col: 0, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_card_transactions
+      WHERE COALESCE(transacted_at, created_at) >= date_trunc('month', now())
     fallback_empty: true
 
-  - id: active_items
+  - id: st_missing_receipts
     type: stat
-    label: Active
-    query: SELECT count(*) AS value FROM floa_items WHERE is_active = true
+    label: Missing receipts (90d)
+    position: { row: 0, col: 1, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_card_transactions
+      WHERE type = 'CAPTURE' AND receipt_count = 0
+        AND COALESCE(transacted_at, created_at) >= now() - interval '90 days'
     fallback_empty: true
 
-  - id: avg_score
+  - id: st_in_review
     type: stat
-    label: Avg score
-    # Numeric only — `% suffix` would produce NaN. Move units to label.
-    query: SELECT ROUND(AVG(score), 1) AS value FROM floa_items WHERE score IS NOT NULL
+    label: Transactions in review
+    position: { row: 0, col: 2, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_card_transactions
+      WHERE accounting_stage = 'IN_REVIEW'
     fallback_empty: true
 
-  - id: last_sync_age
+  - id: st_non_compliant
+    type: stat
+    label: Not compliant (90d)
+    position: { row: 0, col: 3, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_card_transactions
+      WHERE spend_compliance_status = 'NOT_COMPLIANT'
+        AND COALESCE(transacted_at, created_at) >= now() - interval '90 days'
+    fallback_empty: true
+
+  - id: st_bills_overdue
+    type: stat
+    label: Bills overdue
+    position: { row: 1, col: 0, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_bills
+      WHERE due_date < current_date
+        AND status NOT IN ('PAID', 'MARKED_AS_PAID', 'VOID')
+    fallback_empty: true
+
+  - id: st_bills_due_14
+    type: stat
+    label: Bills due in 14 days
+    position: { row: 1, col: 1, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_bills
+      WHERE due_date BETWEEN current_date AND current_date + 14
+        AND status NOT IN ('PAID', 'MARKED_AS_PAID', 'VOID')
+    fallback_empty: true
+
+  - id: st_reimb_pending
+    type: stat
+    label: Reimbursements awaiting approval
+    position: { row: 1, col: 2, width: 1 }
+    query: >
+      SELECT count(*) AS value FROM float_reimbursements
+      WHERE approval_state IN ('PENDING', 'NOT_STARTED')
+    fallback_empty: true
+
+  - id: st_last_sync
     type: stat
     label: Last sync (min ago)
+    position: { row: 1, col: 3, width: 1 }
     live: true
-    refresh_seconds: 30
+    refresh_seconds: 60
     query: >
       SELECT FLOOR(EXTRACT(EPOCH FROM (now() - MAX(completed_at))) / 60)::bigint AS value
       FROM job_runs
       WHERE job_id = 'sync:float-financial-analytics' AND status = 'success'
     fallback_empty: true
 
+  # ── Row 2: trend cards, one per currency ─────────────────────────────────
 
-  # ── Bar chart ─────────────────────────────────────────────────────────────
-  # x_label / y_label propagate to the chart legend on NousViz core v0.9.4.8+.
-  # On older cores, the legend reads literal "y". See appendix-gotchas.md G-16.
-
-  - id: items_by_category
-    type: bar_chart
-    label: Items by category
-    query: >
-      SELECT
-        COALESCE(NULLIF(category, ''), '(uncategorized)') AS x,
-        count(*) AS y
-      FROM floa_items
-      GROUP BY COALESCE(NULLIF(category, ''), '(uncategorized)')
-      ORDER BY y DESC
-      LIMIT 10
-    x_key: x
-    y_key: y
-    x_label: Category
-    y_label: Items
-    fallback_empty: true
-
-
-  # ── Custom widget panel ───────────────────────────────────────────────────
-  # Render a plugin-shipped React component. The `config:` block flows
-  # verbatim to `props.config` in the widget. The widget reads its data
-  # via window.NousViz.widgets.apiFetch from `config.endpoint`.
-  #
-  # Reference: docs/05-widgets-custom-react.md
-
-  - id: kpi_avg_score_widget
+  - id: tc_card_spend
     type: custom
-    component: FloatFinancialAnalyticsKpiCard
+    component: TrendCards
+    position: { row: 2, col: 0, width: 4 }
     config:
-      label: Average score (custom widget)
-      endpoint: "/api/plugins/float-financial-analytics/overview"
-      value_path: "stats.avg_score"
-      color: blue
-      sublabel: "0–100 scale"
+      title: Net card spend by month
+      series_key: currency
+      value_format: money
+      lower_is_better: true
+      compare_period_label: vs last month (MTD)
+      engine: postgres
+      query: >
+        SELECT to_char(date_trunc('month', COALESCE(transacted_at, created_at)), 'YYYY-MM') AS month,
+               currency,
+               SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS total
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= date_trunc('month', now()) - interval '12 months'
+          AND currency IS NOT NULL
+        GROUP BY 1, 2 ORDER BY 1
 
+  - id: tc_payments
+    type: custom
+    component: TrendCards
+    position: { row: 3, col: 0, width: 2 }
+    config:
+      title: Bill and reimbursement payments by month
+      series_key: currency
+      value_format: money
+      compare_period_label: vs last month (MTD)
+      engine: postgres
+      query: >
+        SELECT to_char(date_trunc('month', payment_date), 'YYYY-MM') AS month,
+               currency,
+               SUM(ABS(amount)) AS total
+        FROM float_payments
+        WHERE payment_date >= date_trunc('month', now()) - interval '12 months'
+          AND status IN ('SENT', 'FUNDS_WITHDRAWN', 'MARKED_AS_PAID')
+          AND currency IS NOT NULL
+        GROUP BY 1, 2 ORDER BY 1
 
-  # ── Table ─────────────────────────────────────────────────────────────────
-  # Declarative `table` is read-only — no sort, no filter, no search, no
-  # click-to-drill. Good for short fixed lists. For interactive tables,
-  # write a custom widget. See appendix-gotchas.md G-17.
+  - id: tc_reimbursements
+    type: custom
+    component: TrendCards
+    position: { row: 3, col: 2, width: 2 }
+    config:
+      title: Reimbursements submitted by month
+      series_key: currency
+      value_format: money
+      lower_is_better: true
+      compare_period_label: vs last month (MTD)
+      engine: postgres
+      query: >
+        SELECT to_char(date_trunc('month', created_at), 'YYYY-MM') AS month,
+               currency,
+               SUM(ABS(amount)) AS total
+        FROM float_reimbursements
+        WHERE created_at >= date_trunc('month', now()) - interval '12 months'
+          AND approval_state NOT IN ('DECLINED', 'CANCELLED')
+          AND currency IS NOT NULL
+        GROUP BY 1, 2 ORDER BY 1
 
-  - id: recent_items
-    type: table
-    label: Recent items (top 50)
-    query: >
-      SELECT
-        external_id,
-        name,
-        COALESCE(category, '—') AS category,
-        score,
-        CASE WHEN is_active THEN 'Yes' ELSE 'No' END AS active,
-        to_char(synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS synced
-      FROM floa_items
-      ORDER BY synced_at DESC
-      LIMIT 50
-    columns:
-      - { key: external_id, label: ID }
-      - { key: name,        label: Name }
-      - { key: category,    label: Category }
-      - { key: score,       label: Score, type: number }
-      - { key: active,      label: Active }
-      - { key: synced,      label: Synced (UTC) }
-    fallback_empty: true
+  # ── Row 4: 24-month spend, one chart per currency ────────────────────────
+
+  - id: bars_card_spend
+    type: custom
+    component: FloatMonthlyBars
+    position: { row: 4, col: 0, width: 4 }
+    config:
+      title: Net card spend, last 24 months
+      engine: postgres
+      query: >
+        SELECT to_char(date_trunc('month', COALESCE(transacted_at, created_at)), 'YYYY-MM') AS month,
+               currency,
+               SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS total
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= date_trunc('month', now()) - interval '23 months'
+          AND currency IS NOT NULL
+        GROUP BY 1, 2 ORDER BY 1
+
+  # ── Row 5: balances ──────────────────────────────────────────────────────
+
+  - id: tbl_accounts
+    type: custom
+    component: DataTable
+    position: { row: 5, col: 0, width: 4 }
+    config:
+      title: Float accounts
+      noun: account
+      empty_text: No accounts synced yet.
+      engine: postgres
+      query: >
+        SELECT a.type, a.currency, a.balance,
+               to_char(a.synced_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS as_of_utc
+        FROM float_accounts a
+        ORDER BY a.currency, a.type
+      columns:
+        - { field: type,      label: Type }
+        - { field: currency,  label: Currency }
+        - { field: balance,   label: Balance, display: number, format: money, align: right }
+        - { field: as_of_utc, label: As of (UTC) }
+
+  # ── Row 6-7: where the money goes (last 90 days) ─────────────────────────
+
+  - id: tbl_merchants
+    type: custom
+    component: DataTable
+    position: { row: 6, col: 0, width: 2 }
+    config:
+      title: Top merchants (90d)
+      noun: merchant
+      page_size: 15
+      empty_text: No card spend in the last 90 days.
+      engine: postgres
+      query: >
+        SELECT COALESCE(merchant_name, merchant_raw_name, '(unknown)') AS merchant,
+               currency,
+               COUNT(*)::int AS txns,
+               SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS net_spend
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= now() - interval '90 days'
+        GROUP BY 1, 2
+        ORDER BY currency, net_spend DESC
+      columns:
+        - { field: merchant,  label: Merchant }
+        - { field: currency,  label: Cur }
+        - { field: txns,      label: Txns, display: number, format: integer, align: right }
+        - { field: net_spend, label: Net spend, display: number, format: money, align: right }
+
+  - id: tbl_categories
+    type: custom
+    component: DataTable
+    position: { row: 6, col: 2, width: 2 }
+    config:
+      title: Spend by merchant category (90d)
+      noun: category
+      noun_plural: categories
+      page_size: 15
+      empty_text: No card spend in the last 90 days.
+      engine: postgres
+      query: >
+        SELECT COALESCE(merchant_category_name, '(uncategorised)') AS category,
+               currency,
+               COUNT(*)::int AS txns,
+               SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS net_spend
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= now() - interval '90 days'
+        GROUP BY 1, 2
+        ORDER BY currency, net_spend DESC
+      columns:
+        - { field: category,  label: Category }
+        - { field: currency,  label: Cur }
+        - { field: txns,      label: Txns, display: number, format: integer, align: right }
+        - { field: net_spend, label: Net spend, display: number, format: money, align: right }
+
+  - id: tbl_teams
+    type: custom
+    component: DataTable
+    position: { row: 7, col: 0, width: 2 }
+    config:
+      title: Spend by team (90d)
+      noun: team
+      page_size: 15
+      empty_text: No card spend in the last 90 days.
+      engine: postgres
+      query: >
+        SELECT COALESCE(team_name, '(no team)') AS team,
+               currency,
+               COUNT(*)::int AS txns,
+               SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS net_spend
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= now() - interval '90 days'
+        GROUP BY 1, 2
+        ORDER BY currency, net_spend DESC
+      columns:
+        - { field: team,      label: Team }
+        - { field: currency,  label: Cur }
+        - { field: txns,      label: Txns, display: number, format: integer, align: right }
+        - { field: net_spend, label: Net spend, display: number, format: money, align: right }
+
+  - id: tbl_people
+    type: custom
+    component: DataTable
+    position: { row: 7, col: 2, width: 2 }
+    config:
+      title: Spend by person (90d)
+      noun: person
+      noun_plural: people
+      page_size: 15
+      empty_text: No card spend in the last 90 days.
+      engine: postgres
+      query: >
+        SELECT COALESCE(user_email, '(unknown)') AS person,
+               currency,
+               COUNT(*)::int AS txns,
+               COUNT(*) FILTER (WHERE type = 'CAPTURE' AND receipt_count = 0)::int AS missing_receipts,
+               SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS net_spend
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= now() - interval '90 days'
+        GROUP BY 1, 2
+        ORDER BY currency, net_spend DESC
+      columns:
+        - { field: person,           label: Person }
+        - { field: currency,         label: Cur }
+        - { field: txns,             label: Txns, display: number, format: integer, align: right }
+        - { field: missing_receipts, label: No receipt, display: number, format: integer, align: right }
+        - { field: net_spend,        label: Net spend, display: number, format: money, align: right }
+
+  # ── Row 8: needs attention ───────────────────────────────────────────────
+
+  - id: tbl_attention
+    type: custom
+    component: DataTable
+    position: { row: 8, col: 0, width: 4 }
+    config:
+      title: Card transactions needing attention (90d)
+      noun: transaction
+      page_size: 20
+      empty_text: Nothing needs attention.
+      engine: postgres
+      query: >
+        SELECT to_char(COALESCE(transacted_at, created_at), 'YYYY-MM-DD') AS date,
+               COALESCE(merchant_name, merchant_raw_name) AS merchant,
+               user_email AS person,
+               currency,
+               ABS(amount) AS amount,
+               concat_ws(', ',
+                 CASE WHEN type = 'CAPTURE' AND receipt_count = 0 THEN 'no receipt' END,
+                 CASE WHEN spend_compliance_status = 'NOT_COMPLIANT' THEN 'not compliant' END,
+                 CASE WHEN review_status IN ('CHANGES_REQUESTED', 'DECLINED') THEN lower(replace(review_status, '_', ' ')) END
+               ) AS issues,
+               accounting_stage AS stage
+        FROM float_card_transactions
+        WHERE COALESCE(transacted_at, created_at) >= now() - interval '90 days'
+          AND ((type = 'CAPTURE' AND receipt_count = 0)
+               OR spend_compliance_status = 'NOT_COMPLIANT'
+               OR review_status IN ('CHANGES_REQUESTED', 'DECLINED'))
+        ORDER BY COALESCE(transacted_at, created_at) DESC
+      columns:
+        - { field: date,     label: Date }
+        - { field: merchant, label: Merchant }
+        - { field: person,   label: Person }
+        - { field: currency, label: Cur }
+        - { field: amount,   label: Amount, display: number, format: money, align: right }
+        - { field: issues,   label: Issues }
+        - { field: stage,    label: Stage }
+
+  # ── Row 9: payables and reimbursements ───────────────────────────────────
+
+  - id: tbl_bills_open
+    type: custom
+    component: DataTable
+    position: { row: 9, col: 0, width: 2 }
+    config:
+      title: Unpaid bills by due date
+      noun: bill
+      page_size: 15
+      empty_text: No unpaid bills.
+      engine: postgres
+      query: >
+        SELECT to_char(due_date, 'YYYY-MM-DD') AS due,
+               CASE WHEN due_date < current_date THEN 'overdue' ELSE '' END AS flag,
+               payee_name AS payee,
+               invoice_number AS invoice,
+               currency,
+               ABS(amount) AS amount,
+               lower(replace(status, '_', ' ')) AS status
+        FROM float_bills
+        WHERE status NOT IN ('PAID', 'MARKED_AS_PAID', 'VOID')
+        ORDER BY due_date NULLS LAST
+      columns:
+        - { field: due,      label: Due }
+        - { field: flag,     label: "" }
+        - { field: payee,    label: Payee }
+        - { field: invoice,  label: Invoice }
+        - { field: currency, label: Cur }
+        - { field: amount,   label: Amount, display: number, format: money, align: right }
+        - { field: status,   label: Status }
+
+  - id: tbl_reimb_open
+    type: custom
+    component: DataTable
+    position: { row: 9, col: 2, width: 2 }
+    config:
+      title: Open reimbursements
+      noun: report
+      page_size: 15
+      empty_text: No open reimbursements.
+      engine: postgres
+      query: >
+        SELECT to_char(created_at, 'YYYY-MM-DD') AS submitted,
+               requester_email AS requester,
+               title,
+               currency,
+               ABS(amount) AS amount,
+               lower(replace(approval_state, '_', ' ')) AS approval,
+               lower(replace(payment_status, '_', ' ')) AS payment
+        FROM float_reimbursements
+        WHERE approval_state NOT IN ('DECLINED', 'CANCELLED')
+          AND COALESCE(payment_status, '') NOT IN ('SENT', 'MARKED_AS_PAID', 'CANCELLED')
+          AND NOT COALESCE(marked_as_paid, false)
+        ORDER BY created_at
+      columns:
+        - { field: submitted, label: Submitted }
+        - { field: requester, label: Requester }
+        - { field: title,     label: Title }
+        - { field: currency,  label: Cur }
+        - { field: amount,    label: Amount, display: number, format: money, align: right }
+        - { field: approval,  label: Approval }
+        - { field: payment,   label: Payment }
+
+  # ── Row 10: account ledger ───────────────────────────────────────────────
+
+  - id: tbl_ledger_types
+    type: custom
+    component: DataTable
+    position: { row: 10, col: 0, width: 4 }
+    config:
+      title: Account ledger by movement type (90d)
+      noun: type
+      page_size: 30
+      empty_text: No account movements in the last 90 days.
+      engine: postgres
+      query: >
+        SELECT lower(replace(type, '_', ' ')) AS movement,
+               account_type,
+               currency,
+               COUNT(*)::int AS count,
+               SUM(ABS(amount)) AS total
+        FROM float_account_transactions
+        WHERE created_at >= now() - interval '90 days'
+        GROUP BY 1, 2, 3
+        ORDER BY currency, total DESC
+      columns:
+        - { field: movement,     label: Movement }
+        - { field: account_type, label: Account }
+        - { field: currency,     label: Cur }
+        - { field: count,        label: Count, display: number, format: integer, align: right }
+        - { field: total,        label: Total, display: number, format: money, align: right }
+
+  # ── Row 11: cards + recent transactions ──────────────────────────────────
+
+  - id: tbl_cards
+    type: custom
+    component: DataTable
+    position: { row: 11, col: 0, width: 4 }
+    config:
+      title: Cards
+      noun: card
+      page_size: 20
+      empty_text: No cards synced yet.
+      engine: postgres
+      query: >
+        SELECT c.name AS card,
+               c.user_email AS holder,
+               lower(c.card_type) AS kind,
+               '•••• ' || COALESCE(c.last_four_digits, '') AS last4,
+               lower(c.paused_state) AS state,
+               c.currency,
+               c.limit_amount,
+               c.spending_power,
+               COALESCE(s.spend_30d, 0) AS spend_30d
+        FROM float_cards c
+        LEFT JOIN (
+          SELECT card_id, SUM(CASE WHEN type = 'REFUND' THEN -ABS(amount) ELSE ABS(amount) END) AS spend_30d
+          FROM float_card_transactions
+          WHERE COALESCE(transacted_at, created_at) >= now() - interval '30 days'
+          GROUP BY card_id
+        ) s ON s.card_id = c.id
+        ORDER BY spend_30d DESC, c.name
+      columns:
+        - { field: card,           label: Card }
+        - { field: holder,         label: Holder }
+        - { field: kind,           label: Type }
+        - { field: last4,          label: Number }
+        - { field: state,          label: State }
+        - { field: currency,       label: Cur }
+        - { field: limit_amount,   label: Limit, display: number, format: money, align: right }
+        - { field: spending_power, label: Available, display: number, format: money, align: right }
+        - { field: spend_30d,      label: Spend 30d, display: number, format: money, align: right }
+
+  - id: tbl_recent
+    type: custom
+    component: DataTable
+    position: { row: 12, col: 0, width: 4 }
+    config:
+      title: Recent card transactions
+      noun: transaction
+      page_size: 25
+      empty_text: No card transactions synced yet.
+      engine: postgres
+      query: >
+        SELECT to_char(COALESCE(transacted_at, created_at), 'YYYY-MM-DD HH24:MI') AS date,
+               COALESCE(merchant_name, merchant_raw_name) AS merchant,
+               merchant_category_name AS category,
+               user_email AS person,
+               team_name AS team,
+               lower(type) AS kind,
+               currency,
+               ABS(amount) AS amount,
+               receipt_count AS receipts,
+               lower(replace(accounting_stage, '_', ' ')) AS stage
+        FROM float_card_transactions
+        ORDER BY COALESCE(transacted_at, created_at) DESC
+        LIMIT 500
+      columns:
+        - { field: date,     label: Date }
+        - { field: merchant, label: Merchant }
+        - { field: category, label: Category }
+        - { field: person,   label: Person }
+        - { field: team,     label: Team }
+        - { field: kind,     label: Type }
+        - { field: currency, label: Cur }
+        - { field: amount,   label: Amount, display: number, format: money, align: right }
+        - { field: receipts, label: Receipts, display: number, format: integer, align: right }
+        - { field: stage,    label: Stage }

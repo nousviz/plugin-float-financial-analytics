@@ -6,21 +6,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
-(Draft your CHANGELOG entry here BEFORE writing code. See `PLAN.md` for the SOP.)
-
 ---
 
-## [0.1.0] — Initial scaffold
+## [0.1.0] — 2026-09-27 — Float Financial Analytics (read-only)
 
 ### Added
-
-- Plugin manifest declaring connection (api_key + base_url), database (`floa_items`), navigation, dashboards, sync, hooks, actions, setup checklist, and one frontend widget.
-- One Postgres migration creating `floa_items` and `floa_sync_state`.
-- Sync script subclassing `BaseSyncScript` — populates `floa_items` from a fixture (replace with real fetch).
-- HTTP routes: `/health-check`, `/test-connection`, `/sync-now`, `/overview`, `/items`, `/items/filters`.
-- Lifecycle hooks: `on_credentials_saved`, `on_first_run_success`.
-- Overview dashboard with one stat KPI, one bar chart, one custom-widget panel, one declarative table.
-- One custom React widget (`FloatFinancialAnalyticsKpiCard`) demonstrating the v0.9.4.7+ build pipeline (alias + external for `react` and `react/jsx-runtime`).
+- Connects to the Float Public API with one API token (stored encrypted).
+- Syncs card transactions, account transactions, bills, payments and reimbursements every 6 hours. The first run pulls up to 2 years; later runs re-read the last 60 days so status changes are caught.
+- Reference data: accounts (with a daily balance snapshot), cards, users, teams and vendors.
+- One Overview: spend trend cards per currency, monthly spend by currency, account balances, top merchants, spend by team, category and person, bills due, reimbursements pending, and transactions needing attention.
+- Read-only: the plugin never changes anything in Float. Amounts are never added across currencies.
 
 ### Plugin author release checklist (every release)
 
