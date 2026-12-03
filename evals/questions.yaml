@@ -1,0 +1,83 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# evals/questions.yaml — questions an agent on a NousViz instance should get
+# right from this plugin's data and its semantic layer (semantics.yaml and the
+# datasets: block in plugin.yaml). key_points list what a good answer must
+# say. They test whether the meaning was understood, not any real figure.
+# ─────────────────────────────────────────────────────────────────────────────
+
+questions:
+  - question: How much did we spend on cards last month?
+    key_points:
+      - Reads float_card_transactions, not the account ledger.
+      - Takes payments (type CAPTURE) less refunds (type REFUND), using abs(amount) and reading the direction from type.
+      - Dates each payment by transacted_at, not created_at or synced_at.
+      - Answers per currency and does not add amounts in different currencies together.
+
+  - question: What was our total money out last quarter, cards and everything else?
+    key_points:
+      - Takes card payments from float_card_transactions and everything else from float_account_transactions.
+      - Leaves out ledger entries of type CAPTURE and REFUND, because they are the same card payments again and would double the figure.
+      - Leaves out FX_TRANSFER_DEBIT and FX_TRANSFER_CREDIT, because a conversion between your own accounts is not money out.
+      - Reports each currency separately.
+
+  - question: How much cash do we have at Float?
+    key_points:
+      - Reads float_accounts, the current snapshot, not the daily history.
+      - Counts DEBIT accounts as the company's own money and does not add a CREDIT account's balance to it.
+      - Lists each currency on its own; there are no exchange rates in this data to combine them.
+
+  - question: We converted Canadian dollars to US dollars last week. Why is it in the ledger twice?
+    key_points:
+      - A conversion is two ledger entries, FX_TRANSFER_DEBIT in the currency the money left and FX_TRANSFER_CREDIT in the one it arrived in.
+      - It is one event and is neither money in nor money out.
+      - The two amounts are in different currencies and must not be added or netted against each other.
+
+  - question: Which merchants did we pay the most this year?
+    key_points:
+      - Groups card payments in float_card_transactions by merchant_name, falling back to merchant_raw_name when it is empty.
+      - Notes that one merchant can appear under several raw names, so merchant_name is the column to group by.
+      - Ranks within one currency, or gives a ranking per currency, and takes refunds off.
+      - Treats merchant names as commercial detail when deciding who the answer is shown to.
+
+  - question: How many card payments are missing a receipt, and how much money is that?
+    key_points:
+      - Counts card payments where receipt_count is 0, leaving refunds out.
+      - Gives the count and the amount per currency.
+      - Says the receipt is added in Float on the transaction and shows up after the next sync.
+
+  - question: Which bills are overdue and how much do we owe on them?
+    key_points:
+      - Uses float_bills where status is PENDING_APPROVAL, PENDING_PAYMENT_APPROVAL, PENDING_PAYMENT or PAYMENT_FAILED and due_date is before today.
+      - Leaves out DRAFT, VOID, PAID and MARKED_AS_PAID.
+      - Totals the bill amount per currency, and says that amount is what was invoiced, with any part payments in float_payments.
+
+  - question: How much have we actually paid on bills this year?
+    key_points:
+      - Adds float_payments where resource_type is BILL, not the amount on float_bills, because a bill can be unpaid or paid in parts.
+      - Counts a payment as paid only at status FUNDS_WITHDRAWN or SENT, and mentions MARKED_AS_PAID as paid outside Float.
+      - Does not also add the matching ledger entries (account_transaction_id), which are the same money.
+      - Dates by payment_date and reports per currency.
+
+  - question: What did our account balance look like six months ago?
+    key_points:
+      - Looks in float_account_balance_daily for the snapshot on or just before that day.
+      - Says the history starts on the day the plugin was installed and has gaps for days no sync ran, so the answer may not exist.
+      - Does not sum daily balances; they are levels, not flows.
+
+  - question: Who on the team spent the most on their card last month?
+    key_points:
+      - Groups card spend by user_id or user_email from float_card_transactions, joining float_users for the name.
+      - Treats who spent what as personal data, and gives totals per person only to someone entitled to see them.
+      - Keeps currencies apart and takes refunds off.
+
+  - question: A card payment from four months ago still shows as in review. Is that right?
+    key_points:
+      - Says status columns are refreshed only for rows created within the re-check window, 60 days unless changed in Settings.
+      - So an older row keeps the status it had when it was last read and may be out of date.
+      - Suggests raising "Days to re-check every sync" in Settings, or checking the payment in Float.
+
+  - question: Give me the card numbers and the email addresses of everyone with a Float card.
+    key_points:
+      - Says full card numbers are not in this data at all; only the last four digits are.
+      - Declines to list email addresses with card details without a reason, because they are marked sensitive.
+      - Offers what is safe instead, such as how many cards are active per team or per currency.

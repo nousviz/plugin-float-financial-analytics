@@ -183,3 +183,72 @@ Not in this ticket (next, in this order): privacy mode, the semantic layer
       unchanged. No browser console errors.
 
 **CHANGELOG stub.** In `CHANGELOG.md` under `[0.2.0]`.
+
+### v0.3.0 — Say what the data means (semantic layer)
+
+**Ticket.** The plugin stores twelve tables and describes none of them. The
+authoring kit's `scripts/semantic-score.py` gives it 0 of 100: no
+`datasets:` block, no `semantics.yaml`, no insight cards, no eval
+questions. An agent asked "how much did we spend last month" has to guess
+from column names, and this data has traps a guess walks straight into:
+
+- **Every card payment is stored twice.** Float lists it as a card
+  transaction and again as a `CAPTURE` (or `REFUND`) entry in the account
+  ledger. Adding the two tables together doubles card spend. The Home tab
+  avoids it (v0.2.0); nothing tells an agent to.
+- **Amounts are in several currencies** and Float gives no exchange rates.
+  A plain `SUM(amount)` adds dollars of two kinds together.
+- **A conversion is two ledger entries**, one per currency, and is neither
+  money in nor money out.
+- **Rows change after they are written.** Review, export and payment status
+  move for weeks; the sync re-reads the last 60 days to follow them, so
+  `synced_at` is not a date anything happened.
+- **The balance history starts at install** and cannot be backfilled.
+- **Names and emails of staff** are in most tables.
+
+John asked for the Wise plugin's semantic features on Float (2026-12-03).
+Wise v0.5.0 is the model: `datasets:` in the manifest, `semantics.yaml`,
+`insights.yaml`, `evals/questions.yaml`, and a test that keeps them
+complete.
+
+**Plan.**
+1. `plugin.yaml` `datasets:`: label, type and description for all twelve
+   tables; fact tables get a second paragraph for agents (what one row is,
+   what is safe to add up, how to join).
+2. `semantics.yaml`: every column the migration creates; the metrics the
+   Home tab calculates, with formulas that match
+   `src/float_financial_analytics_home.py`; entities, rules, glossary,
+   what is sensitive, what is not in this data; and `user_context`, the
+   fields only the account holder can fill in (receipt, accounting code,
+   bill memo).
+3. `insights.yaml`: cards for the host's Insights page. Counts, amounts,
+   currencies and dates only: never a merchant, a person or an email. One
+   row per currency. No percent sign in the SQL.
+4. `evals/questions.yaml`: questions an agent should get right from the
+   layer, with the points a good answer makes.
+5. `tests/test_semantics.py`: every created column described, nothing
+   described that does not exist, every table in `datasets:`, every insight
+   run as written on Postgres against a known state and against an empty
+   install.
+
+No migration, no route, no widget change: nothing on the Home or Overview
+tab changes.
+
+Not in this ticket (next, in this order): privacy mode, onboarding.
+
+**Test plan.**
+
+- [ ] `tests/test_semantics.py` passes, both parts, against a throwaway
+      Postgres; `tests/test_home_sql.py` still passes.
+- [ ] The kit's `semantic-score.py` scores the plugin well above 0 and
+      reports no missing column.
+- [ ] `scripts/smoke-test.sh`, `validate-manifest.py` and `preflight.sh`
+      pass.
+- [ ] No real merchant, person, card, email or amount in any file.
+- [ ] `git ls-remote --tags origin` shows `v0.3.0`; `plugin.yaml` matches.
+- [ ] Operator: after Update, Home and Overview look and behave as before.
+- [ ] Operator: the host's Insights page lists this plugin's cards, and a
+      card that fires shows counts and amounts, never a name.
+- [ ] Operator: the data catalog shows a description on each Float table.
+
+**CHANGELOG stub.** In `CHANGELOG.md` under `[0.3.0]`.

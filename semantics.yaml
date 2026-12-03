@@ -1,0 +1,678 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# semantics.yaml — what this plugin's data MEANS.
+#
+# The `datasets:` block in plugin.yaml says what each table is. This file goes
+# deeper: every column, the metrics the pages calculate, and the context an
+# agent needs to answer questions without guessing.
+#
+# Scored by the authoring kit's scripts/semantic-score.py and kept complete by
+# tests/test_semantics.py. Every name and figure used as an example in this
+# file is made up.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Shared columns ───────────────────────────────────────────────────────────
+# These mean the same thing in every table they appear in. Described once. A
+# table that needs to say more about one of them does so under its own name.
+
+columns:
+  currency: >-
+    ISO 4217 code of the money on the row (CAD, USD). Every amount on the
+    row is in this currency unless the column says otherwise. Float gives no
+    exchange rates and this plugin stores none: never add amounts across
+    different currencies, group by currency instead.
+  amount_minor: >-
+    The amount exactly as Float sent it: a whole number of the currency's
+    smallest unit (cents for CAD and USD). Exact, and the value to use when
+    two figures must reconcile to the cent.
+  amount: >-
+    The same amount in whole units of the currency (123.45), worked out from
+    amount_minor and the currency's number of decimals. The column to read
+    for totals and for display.
+  balance_minor: >-
+    The balance in the currency's smallest unit, exactly as Float sent it.
+  balance: >-
+    The balance in whole units of the currency. A level at one moment, not a
+    flow: compare two of them, never add them up across days or across
+    currencies.
+  team_name: >-
+    The name of the Float team the record is filed under, as it was when the
+    row was last synced. Empty when no team is set. Group by it for spend
+    per team; float_teams holds the list of teams.
+  created_at: >-
+    When Float created the record (UTC). The only date Float lets a sync
+    filter on, so it decides which rows a sync re-reads.
+  updated_at: >-
+    When Float last changed the record (UTC). Status columns on the row are
+    as of this moment or later.
+  raw: >-
+    The record exactly as Float's API returned it, kept so a field Float
+    adds later is not lost. Holds everything Float sent, including names,
+    emails and a link to the record in Float. Read named columns first;
+    reach into raw only for a field that has no column, and treat it as
+    confidential.
+  synced_at: >-
+    When this plugin last wrote the row (UTC). Bookkeeping only. Recent rows
+    are rewritten on every sync, so never use it as the date something
+    happened.
+
+# ── Tables ───────────────────────────────────────────────────────────────────
+
+tables:
+  float_card_transactions:
+    columns:
+      id: >-
+        Float's id for the card transaction. Not the id of the matching
+        ledger entry in float_account_transactions; the two tables share no
+        key.
+      type: >-
+        CAPTURE is a payment made with a card. REFUND is money a merchant
+        sent back. Nothing else appears: authorisations that never settled
+        are not in this table.
+      transacted_at: >-
+        When the payment happened (UTC). The date to use for "spend in
+        March". Fall back to created_at when it is empty.
+      authorized_at: >-
+        When the merchant first asked the card for the money (UTC). Often
+        hours or days before transacted_at; a tip or a hotel stay is
+        authorised once and settled later.
+      created_at: >-
+        When Float recorded the transaction (UTC), usually close to
+        transacted_at. The date the sync filters on, not the date to report
+        spend by.
+      amount: >-
+        What the payment cost the company, in the card's currency, in whole
+        units. Stored as a positive number for a payment and for a refund
+        alike in the data seen so far; read the direction from type and take
+        abs(amount), as the plugin's own pages do. Net spend is payments
+        minus refunds.
+      merchant_amount_minor: >-
+        The amount the merchant charged, in the merchant's own currency, in
+        that currency's smallest unit.
+      merchant_currency: >-
+        The currency the merchant charged in. When it differs from currency
+        the payment was converted by the card network; that is what the
+        pages call "charged in another currency".
+      merchant_amount: >-
+        The amount the merchant charged, in merchant_currency, in whole
+        units. Equal to amount when the two currencies are the same. Never
+        add it to amount, and never total it without grouping by
+        merchant_currency.
+      merchant_name: >-
+        The merchant's name as Float tidies it (one spelling per merchant).
+        The column to group by for spend per merchant. Can be empty; fall
+        back to merchant_raw_name.
+      merchant_raw_name: >-
+        The merchant's name as it arrived from the card network, often with
+        a location or a reference number in it. The same merchant can appear
+        under several raw names.
+      merchant_category_code: >-
+        The four-digit merchant category code (MCC) the card network assigns
+        to the merchant.
+      merchant_category_name: >-
+        The category that goes with the code, in words. It describes the
+        merchant, not the purchase, so it is a rough guide to what was
+        bought and not an accounting category.
+      card_id: Float's id for the card used. Joins to float_cards.id.
+      card_name: >-
+        The name of the card at the time of the last sync. Cards are often
+        named after a person or a purpose, so treat it as confidential.
+      user_id: Float's id for the person who holds the card. Joins to float_users.id.
+      user_email: >-
+        The email of the person who made the payment. Personal data: group
+        by it, do not publish it.
+      team_id: Float's id for the team the payment is filed under. Joins to float_teams.id.
+      vendor_id: >-
+        Float's id for the accounting vendor the payment has been matched
+        to. Joins to float_vendors.id. Empty until someone, or a rule in
+        Float, sets it. Not the same thing as the merchant.
+      review_status: >-
+        Where the payment stands with its approver: NOT_STARTED, PENDING,
+        APPROVED, CHANGES_REQUESTED, DECLINED or CANCELLED. Empty when no
+        review policy applies to the payment.
+      accounting_stage: >-
+        Where the payment stands with the books: IN_REVIEW (not yet coded
+        and checked), READY_TO_EXPORT, or EXPORTED to the accounting system.
+        A payment stuck at IN_REVIEW is one the month cannot be closed on.
+      spend_compliance_status: >-
+        COMPLIANT or NOT_COMPLIANT: whether the payment has everything the
+        company's spend policy asks for, such as a receipt.
+      is_valid_for_export: >-
+        True when the payment has every field the accounting export needs.
+        False means something is still missing, usually a code or a receipt.
+      receipt_count: >-
+        How many receipts are attached to the payment in Float. Zero means
+        none. The plugin counts them and does not download the images.
+
+  float_account_transactions:
+    columns:
+      id: >-
+        Float's id for the ledger entry. float_payments.account_transaction_id
+        points here.
+      type: >-
+        What kind of entry it is. CAPTURE and REFUND are card payments and
+        refunds, the same events as the rows of float_card_transactions:
+        leave them out whenever the card table is also being counted. TOPUP
+        and INCOMING_PAD bring money in; FUND_WITHDRAWAL takes it out;
+        BILL_PAY_WITHDRAWAL, DIRECT_PAYMENT_WITHDRAWAL and
+        PERSONAL_REIMBURSEMENT_WITHDRAWAL pay a bill, a payee or an
+        employee; BILLING_CHARGE is Float's own fee; CASHBACK and INTEREST
+        are money earned; FX_TRANSFER_DEBIT and FX_TRANSFER_CREDIT are the
+        two halves of a conversion between your own accounts; TRANSFER_IN
+        and TRANSFER_OUT move money between accounts in one currency. Types
+        ending in _REVERSAL, _RETURN or _REFUND undo an earlier entry.
+      description: >-
+        Float's text for the entry. Free text that can name a person, a
+        payee or a bank. Confidential.
+      created_at: >-
+        When the entry was made (UTC). The ledger has no other date, so this
+        is the date to report it by.
+      amount: >-
+        The entry in whole units of its currency, signed: above zero adds to
+        the account, below zero takes from it.
+      account_id: The account the entry is on. Joins to float_accounts.id.
+      account_type: >-
+        CREDIT or DEBIT, the type of that account, copied onto the entry.
+      spender_email: >-
+        The email of the person behind the entry, when there is one (the
+        cardholder on a card entry, the employee on a reimbursement).
+        Personal data.
+      vendor_name: >-
+        The accounting vendor on the entry, when one is set. Confidential
+        commercial detail.
+      gl_code_external_id: >-
+        The general-ledger code on the entry, as the id your accounting
+        system uses for it. Empty until the entry is coded.
+
+  float_bills:
+    columns:
+      id: Float's id for the bill. float_payments.resource_id points here when resource_type is BILL.
+      status: >-
+        Where the bill is: DRAFT, PENDING_APPROVAL, PENDING_PAYMENT_APPROVAL,
+        PENDING_PAYMENT (approved, waiting to be paid), PAID, MARKED_AS_PAID
+        (paid outside Float), PAYMENT_FAILED or VOID. A bill is still owed
+        in the first four states and in PAYMENT_FAILED. Leave VOID and DRAFT
+        out of totals unless asked.
+      export_status: >-
+        Where the bill is with the accounting system: READY_FOR_EXPORT,
+        EXPORTED, EXPORT_FAILED or INVALID_FOR_EXPORT (a field is missing).
+      invoice_number: The supplier's own number for the invoice. Commercial detail.
+      invoice_date: The date on the supplier's invoice.
+      due_date: >-
+        The date the bill must be paid by. A bill that is still owed and
+        whose due_date has passed is overdue.
+      payment_terms: The terms on the bill as Float holds them (for example net 30).
+      memo: >-
+        A free-text note on the bill, written by whoever entered it. The
+        place that says what the bill was for. Confidential.
+      payee_id: Float's id for who the bill is paid to.
+      payee_name: >-
+        The name of the supplier or person the bill is paid to. The column
+        to group by for what is owed to whom. Confidential.
+      creator_email: The email of the person who entered the bill. Personal data.
+      approval_policy_name: The name of the approval policy the bill went through.
+      funding_source_name: >-
+        Where the money to pay the bill comes from: a Float account or a
+        connected bank account, by name.
+      amount: >-
+        The total of the bill in whole units of its currency, tax included.
+      created_at: >-
+        When the bill was entered in Float (UTC). Not the invoice date and
+        not the date it was paid.
+
+  float_payments:
+    columns:
+      id: Float's id for the payment.
+      payment_date: >-
+        The date of the payment. For a payment not yet sent it is the date
+        it is scheduled for.
+      status: >-
+        Where the payment is: CREATED, QUEUED, PENDING_FUNDING,
+        FUNDS_WITHDRAWN (money has left the account), SENT (on its way or
+        arrived), MARKED_AS_PAID (paid outside Float), FAILED, REVERSED or
+        RISK_CANCELLED. Money has really moved only at FUNDS_WITHDRAWN and
+        SENT.
+      resource_id: >-
+        The id of what is being paid: a row of float_bills when
+        resource_type is BILL, a row of float_reimbursements when it is
+        EXPENSE_REPORT. A direct payment has no table in this plugin.
+      resource_type: BILL, EXPENSE_REPORT or DIRECT_PAYMENT.
+      amount: >-
+        The amount of the payment in whole units of its currency. One bill
+        can have several payments, so add payments, not bills, for what was
+        paid.
+      failure_reason: >-
+        Why the payment failed, in Float's words. Empty when it did not
+        fail. Can name a bank or a payee.
+      funding_source_name: >-
+        Where the money came from: a Float account or a connected bank
+        account, by name.
+      account_transaction_id: >-
+        The ledger entry this payment made, when it was paid from a Float
+        account. Joins to float_account_transactions.id. The payment and
+        that ledger entry are the same money: count one of them.
+
+  float_reimbursements:
+    columns:
+      id: Float's id for the reimbursement report. float_payments.resource_id points here when resource_type is EXPENSE_REPORT.
+      title: >-
+        The name the employee gave the report. Free text, can name a person
+        or a trip. Confidential.
+      requester_email: The email of the employee asking to be paid back. Personal data.
+      approval_state: >-
+        Where the report is with its approver: NOT_STARTED, PENDING,
+        APPROVED, CHANGES_REQUESTED, DECLINED or CANCELLED.
+      payment_status: >-
+        Where the money is: NOT_STARTED, WITHDRAWAL_PENDING, IN_PROGRESS,
+        SENT, MARKED_AS_PAID, FAILED, REVERSED or CANCELLED. The employee
+        has been paid at SENT and MARKED_AS_PAID.
+      marked_as_paid: True when someone recorded the report as paid outside Float.
+      export_status: >-
+        Where the report is with the accounting system: READY_FOR_EXPORT,
+        EXPORTED, EXPORT_FAILED or INVALID_FOR_EXPORT.
+      accounting_review_status: DRAFT, PENDING_REVIEW or REVIEWED by whoever keeps the books.
+      amount: >-
+        The total to pay back, in whole units of its currency, across every
+        expense on the report.
+      expense_count: >-
+        How many separate expenses the report holds. The expenses themselves
+        (date, merchant, receipt, code) are inside raw under expenses.
+      approved_at: When the report was approved (UTC). Empty until it is.
+      created_at: When the employee submitted the report (UTC).
+
+  float_accounts:
+    columns:
+      id: Float's id for the account. The other tables point here as account_id.
+      type: >-
+        DEBIT is an account holding the company's own money, which cards and
+        payments draw on. CREDIT is a line of credit from Float: its balance
+        is not cash the company owns. Never add the two types together and
+        call it cash.
+      balance: >-
+        The account's balance right now, in whole units of its currency,
+        exactly as Float reports it. Overwritten on every sync; see
+        float_account_balance_daily for earlier days.
+
+  float_account_balance_daily:
+    columns:
+      account_id: The account. Joins to float_accounts.id.
+      snapshot_date: >-
+        The UTC day the balance was recorded. One row per account per day;
+        the last sync of the day wins.
+
+  float_cards:
+    columns:
+      id: Float's id for the card. float_card_transactions.card_id points here.
+      name: >-
+        The name given to the card, often a person or a purpose. Treat as
+        confidential.
+      user_id: Float's id for the person who holds the card. Joins to float_users.id.
+      user_email: The cardholder's email. Personal data.
+      card_type: PHYSICAL (a plastic card) or VIRTUAL (a number only).
+      card_network: The network the card runs on, such as Visa or Mastercard.
+      paused_state: >-
+        ACTIVE or PAUSED. A paused card declines payments until someone
+        unpauses it.
+      activation_state: >-
+        Where the card is in its life: SHIPPING_DETAILS_NOT_SET, PIN_NOT_SET
+        and UNACTIVATED come before first use; ACTIVE can spend; SUSPENDED
+        and TERMINATED cannot. A card can spend only when activation_state
+        and paused_state are both ACTIVE.
+      last_four_digits: >-
+        The last four digits of the card number. Enough to tell cards apart
+        with the cardholder, never the full number, which this plugin does
+        not hold.
+      limit_minor: The card's limit in the currency's smallest unit.
+      limit_amount: >-
+        The most the card may spend in one reload_interval, in whole units
+        of its currency. Empty when the card has no limit of its own.
+      spending_power_minor: What the card can still spend, in the currency's smallest unit.
+      spending_power: >-
+        What the card can still spend right now, in whole units: the limit
+        less what has been spent in the current interval. As of the last
+        sync.
+      reload_interval: >-
+        How often the limit starts again: DAILY, WEEKLY, MONTHLY, QUARTERLY,
+        YEARLY, or NO_RELOAD for a limit that is spent once.
+      created_at: When the card was created in Float (UTC).
+
+  float_users:
+    columns:
+      id: Float's id for the person. Other tables point here as user_id.
+      email: The person's work email. Personal data; never publish it.
+      first_name: The person's first name. Personal data.
+      last_name: The person's last name. Personal data.
+      role: >-
+        What the person may do in Float: primary_administrator,
+        administrator, bookkeeper, ap_clerk, manager or spender.
+      team_ids: >-
+        The ids of the teams the person belongs to, as a Postgres text
+        array. Match against float_teams.id with = ANY(team_ids). A person
+        can be in several teams, so a join on it can repeat the person.
+      created_at: When the person was added to Float (UTC).
+
+  float_teams:
+    columns:
+      id: Float's id for the team. Other tables point here as team_id.
+      name: The team's name, as other tables repeat it in team_name.
+      member_count: How many people are in the team, counted at the last sync.
+      manager_count: How many of them manage it.
+
+  float_vendors:
+    columns:
+      id: Float's id for the vendor. float_card_transactions.vendor_id points here.
+      name: >-
+        The vendor's name as your accounting system knows it. Commercial
+        detail.
+      currency: The currency the vendor is set up in. A setting, not an amount.
+      external_id: The vendor's id in your accounting system.
+
+  float_sync_state:
+    columns:
+      key: >-
+        What the entry is about. last_sync; history_start:<dataset>, one for
+        each of card_transactions, account_transactions, bills, payments and
+        reimbursements.
+      value: >-
+        The entry as JSON. last_sync holds at (when the last sync finished),
+        rows_synced, counts per dataset, the window each dataset was read
+        for, and errors (a dataset that failed, by name). history_start
+        holds start: how far back that dataset has been fetched.
+      updated_at: When the entry was last written (UTC).
+
+# ── Metrics ──────────────────────────────────────────────────────────────────
+# What the Home tab calculates. Each is for one currency at a time. "Ledger
+# entries" below always means float_account_transactions with the types
+# CAPTURE and REFUND left out (see rules).
+
+metrics:
+  card_spend:
+    label: Card spend
+    definition: >-
+      What was paid with cards in a period, less what merchants refunded, in
+      one currency.
+    source: Calculated by this plugin from float_card_transactions.
+    formula: >-
+      SUM(abs(amount)) WHERE type = 'CAPTURE' minus SUM(abs(amount)) WHERE
+      type = 'REFUND', dated by COALESCE(transacted_at, created_at), per
+      currency
+  money_in:
+    label: Money in
+    definition: >-
+      Money that arrived in the accounts in a period: top-ups, cashback,
+      interest and the like. Card refunds are shown against card spend, and
+      a conversion between your own accounts is not money in.
+    source: Calculated by this plugin from float_account_transactions.
+    formula: >-
+      SUM(amount) over ledger entries WHERE amount >= 0 AND type NOT IN
+      ('FX_TRANSFER_DEBIT', 'FX_TRANSFER_CREDIT'), per currency
+  other_money_out:
+    label: Other money out
+    definition: >-
+      Money that left the accounts in a period other than by card:
+      withdrawals, bill and direct payments, reimbursements, Float's fees.
+    source: Calculated by this plugin from float_account_transactions.
+    formula: >-
+      SUM(abs(amount)) over ledger entries WHERE amount < 0 AND type NOT IN
+      ('FX_TRANSFER_DEBIT', 'FX_TRANSFER_CREDIT'), per currency
+  money_out:
+    label: Money out
+    definition: >-
+      Everything that left in a period: card payments plus other money out.
+      What the twelve-month chart shows against money in.
+    source: Calculated by this plugin.
+    formula: SUM(abs(amount)) of card payments (type CAPTURE) + other_money_out
+  converted:
+    label: Converted
+    definition: >-
+      Money moved between your own accounts in different currencies. Shown
+      in each of the two currencies and counted in neither money in nor
+      money out.
+    source: Calculated by this plugin from float_account_transactions.
+    formula: >-
+      SUM(abs(amount)) WHERE type IN ('FX_TRANSFER_DEBIT',
+      'FX_TRANSFER_CREDIT'), per currency
+  payments_without_receipt:
+    label: Payments with no receipt
+    definition: >-
+      Card payments in the last twelve months that have no receipt attached
+      in Float. The paperwork an accountant will ask for.
+    source: Calculated by this plugin from float_card_transactions.
+    formula: COUNT(*) WHERE type = 'CAPTURE' AND receipt_count = 0, per currency
+  payments_in_review:
+    label: Payments still in review
+    definition: >-
+      Card payments in the last twelve months that the books have not
+      finished with.
+    source: Calculated by this plugin from float_card_transactions.
+    formula: COUNT(*) WHERE type = 'CAPTURE' AND accounting_stage = 'IN_REVIEW', per currency
+  foreign_currency_spend:
+    label: Charged in another currency
+    definition: >-
+      Card payments where the merchant charged in a currency other than the
+      card's, so the card network converted the amount.
+    source: Calculated by this plugin from float_card_transactions.
+    formula: >-
+      COUNT(*) and SUM(abs(amount)) WHERE type = 'CAPTURE' AND
+      merchant_currency IS DISTINCT FROM currency, per currency
+  bills_outstanding:
+    label: Bills still owed
+    definition: >-
+      Bills entered in Float that have not been paid, with their total, in
+      one currency.
+    source: Calculated by this plugin from float_bills.
+    formula: >-
+      COUNT(*) and SUM(amount) WHERE status IN ('PENDING_APPROVAL',
+      'PENDING_PAYMENT_APPROVAL', 'PENDING_PAYMENT', 'PAYMENT_FAILED'), per
+      currency
+  balance_change_30d:
+    label: Balance against 30 days ago
+    definition: >-
+      An account's balance now less its balance on the last snapshot at
+      least 30 days old. Empty until the plugin has been installed for 30
+      days.
+    source: Calculated by this plugin from float_accounts and float_account_balance_daily.
+    formula: >-
+      float_accounts.balance minus the balance of the latest
+      float_account_balance_daily row with snapshot_date <= today - 30, per
+      account
+
+# ── What only the account holder can add ─────────────────────────────────────
+# The plugin can describe its columns perfectly and still not know what a
+# payment was for. These are the fields people at the company fill in, all of
+# them in Float. A score built on them (how much of the spend is explained)
+# is planned.
+
+user_context:
+  - id: receipt
+    label: A receipt attached to the payment
+    applies_to: Card payments (float_card_transactions with type CAPTURE)
+    added_in: Float, on the transaction, by the cardholder or the bookkeeper
+    read_from: float_card_transactions.receipt_count
+    counts_when: At least one receipt is attached
+    example: A photo of the till receipt, or the supplier's invoice as a PDF
+  - id: accounting_code
+    label: An accounting code saying what the payment was for
+    applies_to: Card payments
+    added_in: Float, on the transaction, under the line's GL code
+    read_from: float_card_transactions.raw#>'{lines}', each line's gl_code
+    counts_when: Every line of the payment has a GL code
+    example: Software subscriptions
+  - id: vendor
+    label: The accounting vendor the payment belongs to
+    applies_to: Card payments
+    added_in: Float, on the transaction, or by a vendor rule in Float
+    read_from: float_card_transactions.vendor_id
+    counts_when: A vendor is set
+    example: The supplier as it is named in the accounting system
+  - id: bill_memo
+    label: A memo saying what the bill was for
+    applies_to: Bills (float_bills that are not DRAFT or VOID)
+    added_in: Float, on the bill, under Memo
+    read_from: float_bills.memo
+    counts_when: The memo has at least three words
+    example: Annual licence renewal for the design team
+
+# ── Context ──────────────────────────────────────────────────────────────────
+
+entities:
+  account: >-
+    One pot of money at Float in one currency. A DEBIT account holds the
+    company's own funds; a CREDIT account is a line of credit. A company
+    typically has one of each per currency.
+  card: >-
+    A physical or virtual card issued to a person, with a limit that reloads
+    on a schedule. Every card payment belongs to one card.
+  card payment: >-
+    One purchase made with a card: a row of float_card_transactions with
+    type CAPTURE. A REFUND row is the merchant sending money back.
+  ledger entry: >-
+    One line on an account: a row of float_account_transactions. Everything
+    that changes a balance is a ledger entry, card payments included.
+  movement: >-
+    One thing that happened to the money, counted once: a card payment, a
+    card refund, or a ledger entry that is not a card payment. What the Home
+    tab lists.
+  conversion: >-
+    Moving money between your own accounts in two currencies. Two ledger
+    entries, FX_TRANSFER_DEBIT in the currency the money left and
+    FX_TRANSFER_CREDIT in the one it arrived in.
+  bill: >-
+    A supplier's invoice entered in Float to be approved and paid. A row of
+    float_bills.
+  payment: >-
+    Money sent to settle a bill, a reimbursement or a direct payment. A row
+    of float_payments; a bill can have several.
+  reimbursement: >-
+    A report of expenses an employee paid from their own pocket and wants
+    back. A row of float_reimbursements, holding one or more expenses.
+  merchant: >-
+    Where a card was used, as the card network names it. Not the same as a
+    vendor.
+  vendor: >-
+    A supplier as the accounting system knows it. Someone, or a rule,
+    matches card payments and bills to vendors.
+  team: A group of people in Float, used to split spend and to route approvals.
+
+rules:
+  - A card payment is in two tables. float_card_transactions has it with the
+    merchant, card, person and receipt; float_account_transactions has it
+    again as a CAPTURE entry (REFUND for a refund). When both tables are
+    used, leave out ledger entries whose type is CAPTURE or REFUND, or card
+    spend is counted twice.
+  - Never add amounts across currencies. Float gives no exchange rates and
+    this plugin stores none, so there is no reporting currency. Group by
+    currency and answer per currency.
+  - A conversion is two ledger entries in two currencies. It is neither
+    money in nor money out. Leave types FX_TRANSFER_DEBIT and
+    FX_TRANSFER_CREDIT out of both.
+  - Card spend is payments less refunds. Take abs(amount) and read the
+    direction from type; do not rely on the sign of a card amount.
+  - Ledger amounts are signed. Above zero adds to the account, below zero
+    takes from it.
+  - Date a card payment by transacted_at (created_at when it is empty), a
+    ledger entry by created_at, a bill by due_date or invoice_date depending
+    on the question, a payment by payment_date. synced_at is when the plugin
+    wrote the row and is never the answer.
+  - A payment in float_payments made from a Float account is also a ledger
+    entry (account_transaction_id). Count the payment or the ledger entry,
+    not both.
+  - What was paid on bills is the sum of float_payments, not of float_bills.
+    A bill's amount is what was invoiced; it may be paid in parts, or not
+    yet.
+  - float_accounts is now; float_account_balance_daily is a level per day.
+    Never sum either across days, and never add a CREDIT account's balance
+    to a DEBIT account's and call it cash.
+  - Status columns change after a row is written. The sync re-reads the last
+    60 days (a setting) on every run; a row older than that keeps the status
+    it had when it was last read.
+  - float_cards, float_users, float_teams and float_vendors are re-read in
+    full on every sync, and rows are added and updated but not removed.
+    Something deleted in Float can still be listed here.
+  - merchant_category_name describes the merchant, not the purchase. Use it
+    as a rough guide; the accounting code on the payment's lines is what the
+    books go by.
+  - Group by a person's email or a card's name freely; show them only to
+    someone entitled to see who spent what.
+
+glossary:
+  CAPTURE: A card payment that has settled. The only kind of payment in float_card_transactions.
+  MCC: >-
+    Merchant category code. Four digits the card network assigns to a
+    merchant to say what kind of business it is.
+  GL code: >-
+    General-ledger code. The account in the company's books that a payment
+    or a bill line is filed under.
+  top-up: Money moved into a Float account from the company's bank (type TOPUP).
+  PAD: >-
+    Pre-authorised debit. Float pulling money from the company's bank
+    account by agreement (type INCOMING_PAD).
+  spending power: What a card can still spend before its limit reloads.
+  export: >-
+    Sending a payment, bill or reimbursement to the accounting system once
+    it is coded and reviewed.
+  accounting stage: >-
+    How far a card payment has got with the books: IN_REVIEW,
+    READY_TO_EXPORT, EXPORTED.
+  minor units: >-
+    The smallest unit of a currency (cents). How Float sends every amount;
+    the *_minor columns keep it.
+  movement: A card payment, a card refund or another ledger entry, counted once; see entities.
+  paperwork: >-
+    The receipt and the accounting code on a payment. What an accountant
+    asks for at month end.
+
+sensitive:
+  - >-
+    The Float API token lives in NousViz's encrypted credentials store. It
+    is never in these tables, the repo or .env. Never echo it.
+  - >-
+    Names and emails of staff: float_users.email, first_name and last_name;
+    user_email, spender_email, requester_email and creator_email on the
+    other tables. Who spent what is personal data. Do not publish it.
+  - >-
+    Card names and last_four_digits identify a cardholder. The full card
+    number, expiry and security code are not in this data at all.
+  - >-
+    Who the company buys from and owes: merchant_name and merchant_raw_name,
+    float_bills.payee_name, vendor names. Commercial detail.
+  - >-
+    Free text: float_bills.memo and invoice_number,
+    float_reimbursements.title, float_account_transactions.description,
+    float_payments.failure_reason. Can name people, banks and deals.
+  - >-
+    raw repeats all of the above in one column. Do not display it.
+  - >-
+    The plugin has no privacy mode yet. Every page and every query shows the
+    real values, so an agent must apply these rules itself.
+
+not_in_this_data:
+  - >-
+    Exchange rates, and therefore any total across currencies. Float's API
+    has none and the plugin adds none.
+  - >-
+    The receipt images and bill attachments themselves. The plugin knows how
+    many receipts a payment has; the files stay at Float.
+  - >-
+    Card authorisations that have not settled, and declined payments. Only
+    captured payments and refunds are here.
+  - >-
+    Account balances before the plugin's first sync, and for any day no sync
+    ran. Float has no balance history to fetch.
+  - >-
+    Anything older than the first sync's backfill window (730 days unless
+    changed in Settings).
+  - >-
+    Status changes on rows older than the re-check window (60 days unless
+    changed in Settings). A payment exported four months after it was made
+    may still read IN_REVIEW here.
+  - >-
+    Accounting codes, tax and custom fields as columns. They are inside raw,
+    on each line of a payment or a bill.
+  - >-
+    The separate expenses of a reimbursement and the lines of a bill as
+    rows. Each report or bill is one row with a count and a total.
+  - >-
+    Budgets, spend limits per team, approval policies and their rules.
+  - >-
+    Anything at the company's bank or in its accounting system. This is
+    Float only.

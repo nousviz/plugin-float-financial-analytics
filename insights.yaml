@@ -1,0 +1,255 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# insights.yaml — cards for the host's Insights page.
+#
+# Schema: queries: [{id, label, description, sql, severity, fallback_empty}].
+# A card fires when its SQL returns rows; fallback_empty: true means "no
+# rows" is a quiet pass, not an error.
+#
+# Three rules for every query here:
+#   1. Counts, amounts, currencies and dates only. Never a merchant, a
+#      person, an email, a card name, a payee or a memo: the Insights page is
+#      seen by people who may not be entitled to see who spent what.
+#   2. Amounts stay in their own currency, one row per currency. Float gives
+#      no exchange rates, so nothing is ever added across currencies.
+#   3. No percent sign anywhere in the SQL: the host may run the text through
+#      a driver that treats it as a parameter marker.
+#
+# "Card payment" below is a row of float_card_transactions that is not a
+# refund, dated by transacted_at (created_at when that is empty). See
+# semantics.yaml, rules.
+#
+# Statuses are as of the last time the sync read the row. Rows older than the
+# re-check window (60 days unless changed in Settings) keep the status they
+# had then, which is why the cards about status look at recent rows.
+# ─────────────────────────────────────────────────────────────────────────────
+
+queries:
+  - id: payments_without_receipt
+    label: Card payments with no receipt
+    severity: info
+    fallback_empty: true
+    description: >-
+      Card payments in the last 90 days that have no receipt attached in
+      Float, per currency, when there are three or more. Attach the receipt
+      on the transaction in Float and it is picked up on the next sync. The
+      Home tab lists exactly which payments.
+    sql: |
+      SELECT c.currency,
+             COUNT(*)                         AS payments_missing_receipt,
+             ROUND(SUM(abs(c.amount)), 2)     AS amount,
+             to_char(MIN(COALESCE(c.transacted_at, c.created_at)), 'YYYY-MM-DD') AS oldest
+      FROM float_card_transactions c
+      WHERE c.type IS DISTINCT FROM 'REFUND'
+        AND c.amount IS NOT NULL
+        AND c.receipt_count = 0
+        AND COALESCE(c.transacted_at, c.created_at) >= now() - interval '90 days'
+      GROUP BY c.currency
+      HAVING COUNT(*) >= 3
+      ORDER BY COUNT(*) DESC, c.currency
+
+  - id: payments_stuck_in_review
+    label: Card payments the books have not finished with
+    severity: info
+    fallback_empty: true
+    description: >-
+      Card payments made between 30 and 60 days ago that are still at the
+      accounting stage "in review", per currency, when there are three or
+      more. A month cannot be closed while its payments are not coded and
+      checked.
+    sql: |
+      SELECT c.currency,
+             COUNT(*)                         AS payments_in_review,
+             ROUND(SUM(abs(c.amount)), 2)     AS amount,
+             to_char(MIN(COALESCE(c.transacted_at, c.created_at)), 'YYYY-MM-DD') AS oldest
+      FROM float_card_transactions c
+      WHERE c.type IS DISTINCT FROM 'REFUND'
+        AND c.amount IS NOT NULL
+        AND c.accounting_stage = 'IN_REVIEW'
+        AND COALESCE(c.transacted_at, c.created_at) <  now() - interval '30 days'
+        AND COALESCE(c.transacted_at, c.created_at) >= now() - interval '60 days'
+      GROUP BY c.currency
+      HAVING COUNT(*) >= 3
+      ORDER BY COUNT(*) DESC, c.currency
+
+  - id: bills_overdue
+    label: Bills past their due date
+    severity: warning
+    fallback_empty: true
+    description: >-
+      Bills that are still owed (waiting for approval, waiting for payment,
+      or whose payment failed) and whose due date has passed, per currency.
+      Bills due more than a year ago are left out as likely stale.
+    sql: |
+      SELECT b.currency,
+             COUNT(*)                              AS bills_overdue,
+             ROUND(SUM(b.amount), 2)               AS amount,
+             to_char(MIN(b.due_date), 'YYYY-MM-DD') AS oldest_due,
+             MAX(CURRENT_DATE - b.due_date)        AS most_days_overdue
+      FROM float_bills b
+      WHERE b.status IN ('PENDING_APPROVAL', 'PENDING_PAYMENT_APPROVAL', 'PENDING_PAYMENT', 'PAYMENT_FAILED')
+        AND b.amount IS NOT NULL
+        AND b.due_date < CURRENT_DATE
+        AND b.due_date >= CURRENT_DATE - 365
+      GROUP BY b.currency
+      ORDER BY SUM(b.amount) DESC, b.currency
+
+  - id: payments_failed
+    label: Payments that did not go through
+    severity: warning
+    fallback_empty: true
+    description: >-
+      Payments on bills, reimbursements or direct payments dated in the last
+      30 days that failed, were reversed or were cancelled by Float's risk
+      checks, per currency. Whoever was due the money has not received it.
+    sql: |
+      SELECT p.currency,
+             COUNT(*)                                  AS payments_failed,
+             ROUND(SUM(abs(p.amount)), 2)              AS amount,
+             to_char(MAX(p.payment_date), 'YYYY-MM-DD') AS latest
+      FROM float_payments p
+      WHERE p.status IN ('FAILED', 'REVERSED', 'RISK_CANCELLED')
+        AND p.amount IS NOT NULL
+        AND p.payment_date >= CURRENT_DATE - 30
+      GROUP BY p.currency
+      ORDER BY COUNT(*) DESC, p.currency
+
+  - id: reimbursements_waiting
+    label: Employees waiting to be paid back
+    severity: info
+    fallback_empty: true
+    description: >-
+      Reimbursement reports from the last six months that have waited more
+      than 14 days: either nobody has approved them, or they were approved
+      and the money has not been sent. Per currency.
+    sql: |
+      WITH r AS (
+        SELECT x.currency, x.amount,
+               (x.approval_state IN ('NOT_STARTED', 'PENDING')
+                  AND x.created_at < now() - interval '14 days')                  AS unapproved,
+               (x.approval_state = 'APPROVED'
+                  AND COALESCE(x.marked_as_paid, false) = false
+                  AND COALESCE(x.payment_status, 'NOT_STARTED') NOT IN ('SENT', 'MARKED_AS_PAID', 'CANCELLED')
+                  AND COALESCE(x.approved_at, x.created_at) < now() - interval '14 days') AS unpaid
+        FROM float_reimbursements x
+        WHERE x.amount IS NOT NULL
+          AND x.created_at >= now() - interval '180 days'
+      )
+      SELECT r.currency,
+             COUNT(*) FILTER (WHERE r.unapproved)  AS waiting_for_approval,
+             COUNT(*) FILTER (WHERE r.unpaid)      AS approved_not_paid,
+             ROUND(SUM(r.amount), 2)               AS amount
+      FROM r
+      WHERE r.unapproved OR r.unpaid
+      GROUP BY r.currency
+      ORDER BY SUM(r.amount) DESC, r.currency
+
+  - id: spending_jump
+    label: Card spend is well above the usual
+    severity: warning
+    fallback_empty: true
+    description: >-
+      Currencies where card spend in the last 30 days, refunds taken off,
+      was more than one and a half times the average of the three 30-day
+      periods before.
+    sql: |
+      WITH spend AS (
+        SELECT c.currency,
+               CASE WHEN c.type = 'REFUND' THEN -abs(c.amount) ELSE abs(c.amount) END AS amount,
+               floor(extract(epoch FROM now() - COALESCE(c.transacted_at, c.created_at)) / 2592000)::int AS period
+        FROM float_card_transactions c
+        WHERE c.amount IS NOT NULL
+          AND COALESCE(c.transacted_at, c.created_at) >= now() - interval '120 days'
+          AND COALESCE(c.transacted_at, c.created_at) <= now()
+      )
+      SELECT currency,
+             ROUND(SUM(amount) FILTER (WHERE period = 0), 2)                   AS last_30_days,
+             ROUND(SUM(amount) FILTER (WHERE period BETWEEN 1 AND 3) / 3, 2)   AS usual_30_days
+      FROM spend
+      GROUP BY currency
+      HAVING COALESCE(SUM(amount) FILTER (WHERE period BETWEEN 1 AND 3), 0) > 0
+         AND COALESCE(SUM(amount) FILTER (WHERE period = 0), 0)
+             > 1.5 * (SUM(amount) FILTER (WHERE period BETWEEN 1 AND 3) / 3)
+      ORDER BY currency
+
+  - id: foreign_currency_spend
+    label: Card payments charged in another currency
+    severity: info
+    fallback_empty: true
+    description: >-
+      Card payments in the last 90 days where the merchant charged in a
+      currency other than the card's, per card currency, when there are five
+      or more. The card network converts these at its own rate; a card in
+      the merchant's currency would avoid the conversion.
+    sql: |
+      SELECT c.currency,
+             COUNT(*) FILTER (WHERE c.merchant_currency IS DISTINCT FROM c.currency)                    AS payments_converted,
+             ROUND(SUM(abs(c.amount)) FILTER (WHERE c.merchant_currency IS DISTINCT FROM c.currency), 2) AS amount,
+             COUNT(DISTINCT c.merchant_currency) FILTER (WHERE c.merchant_currency IS DISTINCT FROM c.currency) AS other_currencies,
+             ROUND(100.0 * SUM(abs(c.amount)) FILTER (WHERE c.merchant_currency IS DISTINCT FROM c.currency)
+                   / NULLIF(SUM(abs(c.amount)), 0), 1)                                                  AS share_of_spend
+      FROM float_card_transactions c
+      WHERE c.type IS DISTINCT FROM 'REFUND'
+        AND c.amount IS NOT NULL
+        AND c.merchant_currency IS NOT NULL
+        AND COALESCE(c.transacted_at, c.created_at) >= now() - interval '90 days'
+      GROUP BY c.currency
+      HAVING COUNT(*) FILTER (WHERE c.merchant_currency IS DISTINCT FROM c.currency) >= 5
+      ORDER BY 3 DESC, c.currency
+
+  - id: cards_unused
+    label: Cards that can spend and have not been used
+    severity: info
+    fallback_empty: true
+    description: >-
+      Cards that are active, not paused, more than 90 days old and have made
+      no payment in the last 90 days, per currency. A card nobody uses is a
+      limit left open for no reason. Cards that Float no longer lists are
+      left out.
+    sql: |
+      SELECT COALESCE(k.currency, 'not set')            AS currency,
+             COUNT(*)                                   AS cards_unused,
+             COUNT(*) FILTER (WHERE k.card_type = 'VIRTUAL')  AS virtual,
+             COUNT(*) FILTER (WHERE k.card_type = 'PHYSICAL') AS physical
+      FROM float_cards k
+      WHERE k.activation_state = 'ACTIVE'
+        AND k.paused_state = 'ACTIVE'
+        AND k.created_at < now() - interval '90 days'
+        AND k.synced_at >= (SELECT MAX(synced_at) FROM float_cards) - interval '1 day'
+        AND NOT EXISTS (
+              SELECT 1 FROM float_card_transactions c
+              WHERE c.card_id = k.id
+                AND COALESCE(c.transacted_at, c.created_at) >= now() - interval '90 days')
+      GROUP BY 1
+      ORDER BY 2 DESC, 1
+
+  - id: sync_incomplete
+    label: The last Float sync could not read everything
+    severity: warning
+    fallback_empty: true
+    description: >-
+      The last sync finished but one or more kinds of data failed to load,
+      so some pages are behind. The usual cause is an API token that lacks
+      access to that part of Float. Settings, Logs names what failed.
+    sql: |
+      SELECT (SELECT COUNT(*) FROM jsonb_object_keys(s.value->'errors')) AS kinds_of_data_failed,
+             to_char((s.value->>'at')::timestamptz, 'YYYY-MM-DD HH24:MI') AS last_sync_utc
+      FROM float_sync_state s
+      WHERE s.key = 'last_sync'
+        AND jsonb_typeof(s.value->'errors') = 'object'
+        AND s.value->'errors' <> '{}'::jsonb
+
+  - id: sync_stopped
+    label: Float has not synced for two days
+    severity: warning
+    fallback_empty: true
+    description: >-
+      The last sync finished more than two days ago, so balances and
+      transactions on every page are out of date. The sync is scheduled
+      every six hours.
+    sql: |
+      SELECT to_char((value->>'at')::timestamptz, 'YYYY-MM-DD HH24:MI') AS last_finished_utc,
+             ROUND((extract(epoch FROM now() - (value->>'at')::timestamptz) / 86400)::numeric, 1) AS days_ago
+      FROM float_sync_state
+      WHERE key = 'last_sync'
+        AND value->>'at' IS NOT NULL
+        AND (value->>'at')::timestamptz < now() - interval '2 days'
