@@ -90,7 +90,7 @@ It is **read-only**: it only issues GET requests and never changes anything in F
 
 Every table keeps the full API record in `raw` (JSONB). The sync is idempotent (upsert on Float's id). A dataset the token can't read is recorded in the run's `errors` and the rest still sync.
 
-The API contract is vendored at `docs-float-api/float-openapi-v1.json` (fetched 2026-09-27 from `GET https://api.floatfinancial.com/v1/openapi`).
+The API contract is Float's own OpenAPI document, which Float serves publicly at `GET https://api.floatfinancial.com/v1/openapi`; its guides are at https://docs.floatfinancial.com. The plugin was written against the copy fetched on 2026-09-27. Float's documents are Float's and are not copied into this repository.
 
 ---
 
@@ -102,7 +102,7 @@ NousViz core v0.9.5.9 (ticket B204) requires a per-repo deploy key. A single `gi
 
 Set this up via **Settings → Deploy Keys → Add deploy key** in the NousViz admin UI. Paste the private key, set the repo URL exactly, click the row's **Test** button to confirm. If you skip this step or use a key registered for a different repo, the install / update flow fails with `Permission denied (publickey)` and a `/system/logs` entry pointing you here.
 
-Full walkthrough: see `docs/12-installing-on-nousviz.md` Step 1 in the [nousviz-plugin-authoring](https://github.com/JoeHatch/nousviz-plugin-authoring) guide.
+Full walkthrough: see `docs/12-installing-on-nousviz.md` Step 1 in the [nousviz-plugin-authoring](https://github.com/nousviz/nousviz-plugin-authoring) guide.
 
 ### When something goes wrong
 
