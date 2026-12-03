@@ -4,6 +4,34 @@ A NousViz plugin that brings your Float Financial (floatfinancial.com) spend dat
 
 ---
 
+## Home
+
+The first tab. One page for where the money is and what moved, on the same
+design as the Wise plugin's Home.
+
+- **Accounts** — a card for every account, each in its own currency, with a
+  line for the last 90 days.
+- **The last 30 days** — card spend (and how it compares with the 30 days
+  before), money in, other money out, and conversions.
+- **Money in and out, 12 months**.
+- **Needs attention** — card payments with no receipt, still in review, or
+  charged in another currency. Click one and the list shows exactly those.
+- **Where the money goes** — card spend by merchant, category, person or card.
+- **Transactions** — every movement in one list, with search, a period
+  switch, type and filter buttons, and a details panel that links to the
+  transaction in Float.
+
+Two rules behind it:
+
+- **One currency at a time.** Float gives no exchange rates and this plugin
+  never adds amounts across currencies. The switch at the top picks the
+  currency every total is in.
+- **A card payment is counted once.** Float lists each one twice, in the card
+  transactions and in the account ledger. The list takes card payments from
+  the first and everything else (top-ups, interest, withdrawals, bill
+  payments, conversions) from the second. A conversion appears on each
+  currency's page and counts as neither money in nor money out.
+
 ## What this plugin does
 
 Every 6 hours it reads the [Float Public API](https://docs.floatfinancial.com) with one API token and stores the results in Postgres:

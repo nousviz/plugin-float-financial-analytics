@@ -1,0 +1,19 @@
+# dashboards/home.yaml — the Home tab (v0.2.0).
+#
+# One custom widget: accounts, the last 30 days, twelve months of money in
+# and out, what needs attention, where the money goes, and every transaction
+# with search and a detail panel. Built on the design of the Wise plugin's
+# Home. It reads GET /home and GET /transactions; see
+# src/float_financial_analytics_home.py for what counts as what.
+#
+# Before the operator has trusted the plugin's widgets this tab shows a
+# placeholder; the Overview tab is declarative and works either way.
+
+title: Home
+db_engine: postgres
+
+panels:
+
+  - id: home
+    type: custom
+    component: FloatHome

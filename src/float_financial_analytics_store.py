@@ -18,8 +18,19 @@ from psycopg2.extras import execute_values
 from nousviz_sdk import get_pg_conn, get_credential
 from nousviz_sdk.settings import get_connection_field
 
-import float_financial_analytics_mappers as mp
-from float_financial_analytics_client import FloatClient
+# src/ on sys.path so the sibling modules import however this file was loaded.
+# The sync script and the routes add it before importing this module, so the
+# installed plugin never needed it; tooling that imports
+# `src.float_financial_analytics_store` directly (the kit's smoke test) did.
+import sys
+from pathlib import Path
+
+_SRC = Path(__file__).resolve().parent
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+import float_financial_analytics_mappers as mp  # noqa: E402
+from float_financial_analytics_client import FloatClient  # noqa: E402
 
 
 PLUGIN_SLUG = "float-financial-analytics"
