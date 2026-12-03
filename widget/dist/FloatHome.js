@@ -127,7 +127,7 @@ function Flow({ flow, currency }) {
   ] });
 }
 var CSS = `
-.fh { display: grid; gap: 14px; color: ${T.foreground}; font-size: 14px; }
+.fh { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; color: ${T.foreground}; font-size: 14px; }
 .fh * { box-sizing: border-box; }
 .fh-num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 .fh-muted { color: ${T.muted}; }

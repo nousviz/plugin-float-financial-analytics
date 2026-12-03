@@ -27,6 +27,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - Each export is noted in the plugin's log: what was exported and how many
   rows, never the contents.
 
+### Fixed
+
+- On a phone the Home tab was wider than the screen, so the whole page
+  scrolled sideways. The transaction table now scrolls inside its own panel.
+
 ## [0.3.0] — What the data means
 
 Nothing on the Home or Overview tab changes. This release describes the data
