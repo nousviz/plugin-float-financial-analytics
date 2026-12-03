@@ -104,3 +104,82 @@ NOT see." For a small change, include just the sections affected.
 - Bullet 1
 \```
 -->
+
+---
+
+### v0.2.0 — Home tab, on the design of the Wise plugin
+
+**Ticket.** The plugin has one tab: a long declarative Overview of tiles,
+charts and tables. It cannot be searched or filtered, a transaction cannot
+be opened, and nothing on it says what needs doing. John's Wise plugin has a
+Home tab that does all of that (balances with their trend, twelve months of
+money in and out, a "needs attention" panel whose items filter the list, a
+searchable transaction list with a detail panel), and he has asked for Float
+to follow the same design (2026-12-03).
+
+Evidence from a live install, counts only: 147 card transactions since June
+2026, every one with no receipt and every one still at the accounting stage
+IN_REVIEW; 184 ledger entries of five types; four accounts (a DEBIT and a
+CREDIT account in each of two currencies) with 68 daily balance snapshots
+each; card spend billed in one currency at merchants charging in three. The
+Overview shows "missing receipts" as a count on a tile, with no way to see
+which.
+
+What differs from Wise, and why:
+- **One currency at a time.** Wise converts everything to a reporting
+  currency with rates it syncs. Float has no rate feed, and this plugin's
+  rule is that amounts are never added across currencies. So the page has a
+  currency switch and every total on it is in that one currency. The account
+  cards show every account, each in its own currency.
+- **Two sources, one list.** Card transactions and the account ledger are
+  separate tables that overlap: every card CAPTURE and REFUND is also a
+  ledger entry. The list takes card payments from the card table (it has the
+  merchant, card, person, receipt and review fields) and everything else
+  from the ledger, so nothing is counted twice.
+- **Conversions.** An FX transfer is two ledger entries, one per currency.
+  Each shows on its own currency's page as "converted in" or "converted
+  out", and neither counts as money in or money out.
+
+**Plan.**
+1. `src/float_financial_analytics_home.py`: SQL builders only, no SDK import,
+   so they can be run against a plain Postgres by a test. One `movements`
+   definition (card payments, refunds, other money in, other money out,
+   conversions) used by every query.
+2. Routes `GET /home?currency=` and `GET /transactions` (search, kind,
+   period, flags, who, paging), behind the analyst check.
+3. Widget `FloatHome`: currency switch; a summary strip; a card per account
+   with its 90-day line; twelve months of money in and out; needs attention
+   (no receipt, still in review, charged in another currency), each item
+   filtering the list; where the money goes, switchable between merchant,
+   category, person and card; the transaction list with search, filters and
+   a detail panel that links to the transaction in Float.
+4. Home becomes the first tab; the Overview stays as the second.
+5. `tests/`: this plugin has none. Add the Home queries against a real
+   Postgres with an invented seed.
+6. A LICENSE file: the manifest says MIT and the repo has none.
+
+Not in this ticket (next, in this order): privacy mode, the semantic layer
+(the plugin scores 0 of 100), onboarding.
+
+**Test plan.**
+
+- [ ] `tests/test_home_sql.py` passes against a throwaway Postgres: a card
+      payment appears once although it is also in the ledger; refunds reduce
+      spend; conversions appear on each currency's page and in neither
+      total; every filter, the search, paging; totals against a direct sum;
+      the attention counts; each breakdown; account trends; an empty install.
+- [ ] `scripts/smoke-test.sh`, `validate-manifest.py` and `preflight.sh`
+      pass; widget typecheck, build and bundle hygiene pass.
+- [ ] The widget driven in a browser against the test database at desktop
+      and phone width, with no console errors.
+- [ ] No real merchant, person, card or amount in any file.
+- [ ] `git ls-remote --tags origin` shows `v0.2.0`; `plugin.yaml` matches.
+- [ ] Operator: Home is the first tab and opens with the account cards. The
+      spend figure for last month matches Float's own screen.
+- [ ] Operator: clicking "have no receipt" filters the list to those
+      payments; search finds a merchant by part of its name; clicking a row
+      opens its details with a working "Open in Float" link.
+- [ ] Operator: the currency switch changes every total. The Overview tab is
+      unchanged. No browser console errors.
+
+**CHANGELOG stub.** In `CHANGELOG.md` under `[0.2.0]`.

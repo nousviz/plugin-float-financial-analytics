@@ -6,6 +6,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.2.0] — Home tab
+
+A new first tab, built on the design of the Wise plugin's Home.
+
+### Added
+
+- **Home.** One page that answers where the money is and what moved:
+  - a card for every account with its balance and a line for the last 90
+    days;
+  - card spend, money in, other money out and conversions for the last 30
+    days, with spend compared against the 30 days before;
+  - twelve months of money in and out;
+  - **needs attention**: payments with no receipt, payments still in review,
+    payments charged in another currency. Click one and the list below shows
+    exactly those;
+  - where the money goes, by merchant, category, person or card;
+  - **every transaction in one list**, with search, a period switch, type and
+    filter buttons, and a details panel with a link that opens the
+    transaction in Float.
+- **One currency at a time.** A switch at the top chooses the currency; every
+  total on the page is in that currency, because Float gives no exchange
+  rates and amounts are never added across currencies. The account cards
+  always show every account.
+- **Card payments are counted once.** Float lists each card payment in two
+  places, the card transactions and the account ledger. The list takes card
+  payments from the first and everything else from the second.
+- A LICENSE file (MIT, as the manifest already said).
+
+### Changed
+
+- The Overview is now the second tab.
+
 ---
 
 ## [0.1.0] — 2026-09-27 — Float Financial Analytics (read-only)
