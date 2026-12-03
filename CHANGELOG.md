@@ -6,6 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.4.0] — Export to CSV
+
+### Added
+
+- **Export CSV** on the Home tab's transaction list.
+  - **These transactions** downloads exactly what the filters on screen
+    match: every row, not just the first page.
+  - **Same filters, all currencies** does the same across every currency,
+    with the currency on each row.
+  - **Bills**, **Payments** and **Reimbursements** download as files of
+    their own for the chosen period.
+- Files open correctly in Excel and Google Sheets: one header row, ISO
+  dates, plain decimal amounts, a signed amount on every row (money in is
+  positive, money out is negative) and the currency next to it.
+- The transaction file carries the paperwork columns an accountant asks for:
+  receipts, accounting stage, review, vendor and GL code.
+- A cell that would be run as a formula by a spreadsheet (text starting with
+  `=`, `+`, `-` or `@`) is written with a leading apostrophe.
+- Each export is noted in the plugin's log: what was exported and how many
+  rows, never the contents.
+
 ## [0.3.0] — What the data means
 
 Nothing on the Home or Overview tab changes. This release describes the data

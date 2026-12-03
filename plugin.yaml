@@ -3,7 +3,7 @@
 
 name: float-financial-analytics
 display_name: Float Financial Analytics
-version: 0.3.0
+version: 0.4.0
 description: >
   Card spend, account ledger, bills, payments and reimbursements from Float
   Financial, on one read-only Overview.

@@ -252,3 +252,70 @@ Not in this ticket (next, in this order): privacy mode, onboarding.
 - [ ] Operator: the data catalog shows a description on each Float table.
 
 **CHANGELOG stub.** In `CHANGELOG.md` under `[0.3.0]`.
+
+### v0.4.0 — Export to CSV
+
+**Ticket.** Nothing in the plugin can be taken out of it. The Home tab shows
+every transaction, searchable and filterable, but the only way to hand that
+list to an accountant is to copy it off the screen 50 rows at a time. John
+asked for a CSV export on this plugin and on the Wise plugin (2026-12-03):
+"people sometimes need CSV data, especially accountants".
+
+What an accountant needs from a file, and what the page does not give:
+- **Every row of the match**, not the first page.
+- **One row per movement**, with the same rule as the page: a card payment
+  appears once although Float lists it twice.
+- **A signed amount and its currency on every row**, so a file with two
+  currencies in it is still safe to total per currency.
+- **The paperwork columns**: receipts, accounting stage, vendor, GL code.
+- **Bills, payments and reimbursements** as files of their own.
+- A file **Excel opens correctly**: UTF-8 with a byte-order mark, one
+  header row, ISO dates, plain decimal amounts.
+
+One risk to design out: a merchant name or a memo that starts with `=`, `+`,
+`-` or `@` is run as a formula by Excel when the file is opened ("CSV
+injection"). Text cells that start that way are written with a leading
+apostrophe.
+
+**Plan.**
+1. `src/float_financial_analytics_export.py`: SQL builders and the CSV
+   writer, no SDK import, so they run in a test against a plain Postgres.
+   Four exports: `transactions` (the Home list, same filters, one currency
+   or all), `bills`, `payments`, `reimbursements`.
+2. `src/float_financial_analytics_home.py`: the list's filter becomes one
+   shared function, so the export cannot drift from what the page shows.
+3. Route `GET /export?what=…` behind the same sign-in check as the page,
+   answering `text/csv` as an attachment, never cached, capped at 100,000
+   rows with a header that says when the cap was hit. Each export is
+   written to the plugin's log (what, how many rows), not its contents.
+4. Widget: an **Export CSV** button on the transaction list. "These
+   transactions" takes the filters on screen; the other entries are the
+   same filters in every currency, and bills, payments and reimbursements
+   for the chosen period.
+5. `tests/test_export.py` against a real Postgres.
+
+**Test plan.**
+
+- [ ] `tests/test_export.py` passes: the file has exactly the rows the list
+      counts, for every filter; the signed amounts add up to the list's net;
+      a card payment is one row; all currencies; bills with what was paid;
+      a cell starting with `=` is neutralised; the file parses back with a
+      CSV reader; BOM and CRLF; an empty install gives a header row only;
+      the row cap.
+- [ ] `tests/test_home_sql.py` and `tests/test_semantics.py` still pass.
+- [ ] The widget driven in a browser against the test database: the menu
+      opens, each entry downloads a file with the expected name and rows,
+      at desktop and phone width, with no console errors.
+- [ ] `scripts/smoke-test.sh`, `validate-manifest.py` and `preflight.sh`
+      pass; widget typecheck, build and bundle hygiene pass.
+- [ ] No real merchant, person, card or amount in any file.
+- [ ] `git ls-remote --tags origin` shows `v0.4.0`; `plugin.yaml` matches.
+- [ ] Operator: on Home, filter to "No receipt", press Export CSV → These
+      transactions. The file opens in Excel or Google Sheets with one row
+      per payment on screen, the same count as the list shows.
+- [ ] Operator: Export CSV → Bills gives every bill in the period with its
+      status and what has been paid.
+- [ ] Operator: no browser console errors; Home and Overview otherwise
+      unchanged.
+
+**CHANGELOG stub.** In `CHANGELOG.md` under `[0.4.0]`.

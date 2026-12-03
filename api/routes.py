@@ -34,7 +34,7 @@ from float_financial_analytics_client import FloatError  # noqa: E402
 
 router = APIRouter()
 PLUGIN_SLUG = "float-financial-analytics"
-PLUGIN_VERSION = "0.3.0"   # bump alongside plugin.yaml version
+PLUGIN_VERSION = "0.4.0"   # bump alongside plugin.yaml version
 BASE = f"/plugins/{PLUGIN_SLUG}"
 
 
