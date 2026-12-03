@@ -231,24 +231,30 @@ def breakdown_sql(currency: str, by: str, top: int = 8) -> tuple[str, dict[str, 
     """, {"currency": currency, "top": top}
 
 
-def build_transactions_query(
+def filtered(
     *,
-    currency: str,
+    currency: str = "",
     q: str = "",
     kind: str = "",
     flags: list[str] | None = None,
     days: int = 90,
     who: str = "",
-    limit: int = 50,
-    offset: int = 0,
-) -> tuple[str, str, dict[str, Any]]:
-    """(totals_sql, rows_sql, params) for the transaction list.
+) -> tuple[str, dict[str, Any]]:
+    """(sql, params): a WITH list ending in `f`, the movements a filter matches.
+
+    The one definition of "what the list shows". The page and the CSV export
+    (float_financial_analytics_export) both read from `f`, so a file can never
+    hold different rows from the screen. An empty currency means every
+    currency; the page always passes one.
 
     Unknown kinds and flags are ignored rather than refused: they come from a
     URL, and a stale bookmark should show the list, not an error.
     """
-    where = ["currency = %(currency)s"]
-    params: dict[str, Any] = {"currency": currency, "limit": max(1, min(int(limit), MAX_LIMIT)), "offset": max(0, int(offset))}
+    where = ["true"]
+    params: dict[str, Any] = {}
+    if currency:
+        where.append("currency = %(currency)s")
+        params["currency"] = currency
     if kind in KINDS:
         where.append("kind = %(kind)s")
         params["kind"] = kind
@@ -284,6 +290,23 @@ def build_transactions_query(
          WHERE {clause}
     )
     """
+    return base, params
+
+
+def build_transactions_query(
+    *,
+    currency: str,
+    q: str = "",
+    kind: str = "",
+    flags: list[str] | None = None,
+    days: int = 90,
+    who: str = "",
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[str, str, dict[str, Any]]:
+    """(totals_sql, rows_sql, params) for one page of the transaction list."""
+    base, params = filtered(currency=currency, q=q, kind=kind, flags=flags, days=days, who=who)
+    params = {**params, "limit": max(1, min(int(limit), MAX_LIMIT)), "offset": max(0, int(offset))}
     totals = base + f"""
     SELECT COUNT(*) AS total,
            COALESCE(SUM({_SIGNED}), 0) AS net,

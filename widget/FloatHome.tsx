@@ -54,6 +54,8 @@ type Kind = "all" | TxKind;
 type Flag = "nofile" | "file" | "review" | "foreign";
 
 const PAGE = 50;
+type ExportWhat = "transactions" | "bills" | "payments" | "reimbursements";
+const PERIOD_LABEL: Record<number, string> = { 30: "last 30 days", 90: "last 90 days", 365: "last 12 months", 0: "all time" };
 const KIND_LABEL: Record<TxKind, string> = { card: "Card", in: "Money in", out: "Money out", fx: "Converted" };
 const KIND_COLOR: Record<TxKind, string> = { card: NEGATIVE, in: POSITIVE, out: NEGATIVE, fx: T.primary };
 const FLAG_LABEL: Record<Flag, string> = {
@@ -198,6 +200,13 @@ const CSS = `
 .fh-chip[aria-pressed="true"] { border-color: ${T.primary}; }
 .fh button:focus-visible, .fh input:focus-visible, .fh tr:focus-visible, .fh a:focus-visible { outline: 2px solid ${T.primary}; outline-offset: 2px; }
 .fh-scroll { overflow-x: auto; margin-top: 10px; }
+.fh-headtools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fh-menu { margin-top: 10px; border: 1px solid ${T.border}; border-radius: 8px; overflow: hidden; }
+.fh-menu button { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 8px 12px; border: 0; border-top: 1px solid ${T.border}; background: none; color: ${T.foreground}; cursor: pointer; }
+.fh-menu button:first-child { border-top: 0; }
+.fh-menu button:hover:not(:disabled) { background: ${FILL}; }
+.fh-menu button:disabled { opacity: 0.6; cursor: default; }
+.fh-menu-note { padding: 8px 12px; border-top: 1px solid ${T.border}; }
 .fh table { width: 100%; border-collapse: collapse; min-width: 760px; }
 .fh th { text-align: left; font-size: 12px; font-weight: 500; color: ${T.muted}; padding: 8px 10px; border-bottom: 1px solid ${T.border}; white-space: nowrap; }
 .fh td { padding: 10px; border-bottom: 1px solid ${T.border}; vertical-align: top; }
@@ -237,6 +246,9 @@ export default function FloatHome(props: CustomWidgetProps) {
   const [by, setBy] = useState<By>("merchant");
   const [selected, setSelected] = useState<Tx | null>(null);
   const [history, setHistory] = useState<Tx[] | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState<string | null>(null);
+  const [exportNote, setExportNote] = useState<{ ok: boolean; text: string } | null>(null);
   const listRef = useRef<HTMLElement | null>(null);
   const seq = useRef(0);
 
@@ -290,6 +302,46 @@ export default function FloatHome(props: CustomWidgetProps) {
   }, [base, currency, q, kind, days, flags]);
 
   useEffect(() => { load(0); }, [load]);
+
+  // One CSV file. "view" is this currency; "all" is every currency. The
+  // search, type and filter buttons apply to transactions only. The server
+  // builds the file through the same filter as the list above, so it holds
+  // exactly the rows the list counts.
+  const download = useCallback(async (what: ExportWhat, scope: "view" | "all") => {
+    const p = new URLSearchParams({ what, days: String(days) });
+    if (scope === "view" && currency) p.set("currency", currency);
+    if (what === "transactions") {
+      if (q) p.set("q", q);
+      if (kind !== "all") p.set("kind", kind);
+      if (flags.length) p.set("flags", flags.join(","));
+    }
+    setExporting(`${what}:${scope}`);
+    setExportNote(null);
+    try {
+      const r = await window.NousViz.widgets.apiFetch(`${base}/export?${p.toString()}`);
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `HTTP ${r.status}`);
+      const blob = await r.blob();
+      const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? `float-${what}.csv`;
+      const rows = Number(r.headers.get("X-Export-Rows"));
+      const cut = r.headers.get("X-Export-Cut-Short") === "1";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      const count = Number.isFinite(rows) ? `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}` : "file";
+      setExportNote(cut
+        ? { ok: false, text: `Saved ${name}: the first ${count} only. Narrow the period to get the rest.` }
+        : { ok: true, text: `Saved ${name} (${count}).` });
+    } catch (e: unknown) {
+      setExportNote({ ok: false, text: `Could not export: ${e instanceof Error ? e.message : "unknown error"}` });
+    } finally {
+      setExporting(null);
+    }
+  }, [base, currency, q, kind, days, flags]);
 
   useEffect(() => {
     setHistory(null);
@@ -500,12 +552,36 @@ export default function FloatHome(props: CustomWidgetProps) {
           <section style={panelStyle} ref={listRef}>
             <div className="fh-head">
               <h3 className="fh-h">Transactions</h3>
-              <div className="fh-seg" role="group" aria-label="Period">
-                {([[30, "30 days"], [90, "90 days"], [365, "12 months"], [0, "All"]] as [number, string][]).map(([v, label]) => (
-                  <button type="button" key={v} aria-pressed={days === v} onClick={() => setDays(v)}>{label}</button>
-                ))}
+              <div className="fh-headtools">
+                <div className="fh-seg" role="group" aria-label="Period">
+                  {([[30, "30 days"], [90, "90 days"], [365, "12 months"], [0, "All"]] as [number, string][]).map(([v, label]) => (
+                    <button type="button" key={v} aria-pressed={days === v} onClick={() => setDays(v)}>{label}</button>
+                  ))}
+                </div>
+                <button type="button" className="fh-chip" aria-expanded={exportOpen} aria-controls="fh-export-menu" onClick={() => setExportOpen((o) => !o)}>
+                  Export CSV
+                </button>
               </div>
             </div>
+            {exportOpen && (
+              <div className="fh-menu" id="fh-export-menu" role="group" aria-label="Export CSV">
+                {([
+                  ["transactions", "view", "These transactions", `${page ? page.total.toLocaleString() : "…"} in ${cur}, exactly what the filters below show`],
+                  ["transactions", "all", "Same filters, every currency", "one file, the currency on every row"],
+                  ["bills", "all", "Bills", `${PERIOD_LABEL[days] ?? "this period"}, with what has been paid on each`],
+                  ["payments", "all", "Payments on bills and reimbursements", PERIOD_LABEL[days] ?? "this period"],
+                  ["reimbursements", "all", "Reimbursements", PERIOD_LABEL[days] ?? "this period"],
+                ] as [ExportWhat, "view" | "all", string, string][]).map(([what, scope, label, hint]) => (
+                  <button type="button" key={`${what}:${scope}`} disabled={exporting !== null} onClick={() => download(what, scope)}>
+                    <span>{exporting === `${what}:${scope}` ? "Preparing…" : label}</span>
+                    <span className="fh-muted fh-small">{hint}</span>
+                  </button>
+                ))}
+                {exportNote && (
+                  <div className="fh-menu-note fh-small" role="status" style={{ color: exportNote.ok ? T.muted : WARN }}>{exportNote.text}</div>
+                )}
+              </div>
+            )}
             <div className="fh-tools">
               <input
                 className="fh-search" type="search" value={text} onChange={(e) => setText(e.target.value)}

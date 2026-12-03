@@ -37,6 +37,9 @@ long_description: |
   - **Reference data**: accounts (with a daily balance snapshot), cards,
     users, teams and vendors
 
+  **Export to CSV.** The Home tab's transaction list, bills, payments and
+  reimbursements download as files a spreadsheet opens directly.
+
   **Read-only.** The plugin only reads from Float; it never changes
   anything there. **Multi-currency safe.** Amounts are never added
   across currencies; every total is shown per currency.

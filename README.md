@@ -32,6 +32,32 @@ Two rules behind it:
   payments, conversions) from the second. A conversion appears on each
   currency's page and counts as neither money in nor money out.
 
+## Export to CSV
+
+**Export CSV** on the Home tab's transaction list downloads a file a
+spreadsheet opens directly.
+
+| Entry | What is in the file |
+|---|---|
+| These transactions | Exactly what the search, type, filter and period on screen match, in the chosen currency. Every row, not just the first page. |
+| Same filters, every currency | The same, across every currency. |
+| Bills | Every bill in the period, with what has been paid on it so far. |
+| Payments on bills and reimbursements | Every payment in the period, with what it was for and to whom. |
+| Reimbursements | Every reimbursement report in the period. |
+
+- One header row, ISO dates (UTC), plain decimal amounts. In the transaction
+  file the amount is signed: money in is positive, money out is negative.
+- Every row names its currency. A file can hold several; total per currency,
+  never across.
+- The transaction file has the paperwork columns: receipts, accounting
+  stage, review, vendor and GL code.
+- A text cell that a spreadsheet would run as a formula (one that starts
+  with `=`, `+`, `-` or `@`) is written with a leading apostrophe.
+- A file stops at 100,000 rows and says so; narrow the period to get the
+  rest.
+- Each export is noted in the plugin's log (what, how many rows), never its
+  contents.
+
 ## What this plugin does
 
 Every 6 hours it reads the [Float Public API](https://docs.floatfinancial.com) with one API token and stores the results in Postgres:
