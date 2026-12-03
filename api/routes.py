@@ -2,8 +2,9 @@
 api/routes.py — HTTP routes for float-financial-analytics.
 
 Mounted at /api/plugins/<slug>/* by the plugin loader. The Overview reads
-its data through dashboard SQL, so the only routes here are health, the
-two settings-tab actions, and nothing that writes to Float.
+its data through dashboard SQL; the Home tab (v0.2.0) reads through /home and
+/transactions below. Besides those: health and the two settings-tab actions.
+Nothing here writes to Float.
 
 Reference: docs/03-data-and-routes.md
 """
@@ -13,11 +14,12 @@ from __future__ import annotations
 import json
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from nousviz_sdk import get_pg_conn, log_event
 
@@ -25,6 +27,7 @@ _PLUGIN_SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_PLUGIN_SRC) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_SRC))
 
+import float_financial_analytics_home as H  # noqa: E402
 import float_financial_analytics_store as st  # noqa: E402
 from float_financial_analytics_client import FloatError  # noqa: E402
 
@@ -163,3 +166,92 @@ def sync_now(_: Any = Depends(_require_analyst)) -> dict[str, Any]:
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Could not enqueue sync: {e}")
+
+
+# ── Home tab ─────────────────────────────────────────────────────────────────
+# Read-only. The SQL lives in float_financial_analytics_home so a test can run
+# it against a plain Postgres; these routes only run it and shape the answer.
+
+
+def _plain(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    return value
+
+
+def _rows(query: tuple[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    sql, params = query
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        names = [d[0] for d in cur.description]
+        return [{k: _plain(v) for k, v in zip(names, row)} for row in cur.fetchall()]
+
+
+def _one(query: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    rows = _rows(query)
+    return rows[0] if rows else {}
+
+
+@router.get(f"{BASE}/home")
+def home(
+    _: Any = Depends(_require_analyst),
+    currency: str | None = Query(None, max_length=8),
+) -> dict[str, Any]:
+    """Everything the Home widget draws above the transaction list.
+
+    The account cards cover every account. Every total is for ONE currency:
+    the one asked for, or the one with the most card spend in the last 90
+    days. Amounts are never added across currencies.
+    """
+    currencies = [r["currency"] for r in _rows(H.currencies_sql())]
+    chosen = currency if currency in currencies else (currencies[0] if currencies else None)
+
+    trends: dict[str, list[dict[str, Any]]] = {}
+    for point in _rows(H.trend_sql()):
+        trends.setdefault(point["account_id"], []).append({"day": point["day"], "value": point["balance"]})
+    accounts = [
+        {**a, "trend": trends.get(a["id"], []),
+         "change_30d": (a["balance"] - a["balance_30d_ago"]) if a["balance"] is not None and a["balance_30d_ago"] is not None else None}
+        for a in _rows(H.accounts_sql())
+    ]
+    out: dict[str, Any] = {
+        "currencies": currencies, "currency": chosen, "accounts": accounts,
+        "last_sync_at": _one(("SELECT MAX(synced_at) AS synced_at FROM float_accounts", {})).get("synced_at"),
+        "data_as_of": _now_iso(),
+    }
+    if chosen is None:
+        return {**out, "summary": None, "flow": [], "breakdowns": {}}
+    out["summary"] = _one(H.summary_sql(chosen))
+    out["flow"] = _rows(H.flow_sql(chosen))
+    out["breakdowns"] = {by: _rows(H.breakdown_sql(chosen, by)) for by in H.BREAKDOWNS}
+    return out
+
+
+@router.get(f"{BASE}/transactions")
+def transactions(
+    _: Any = Depends(_require_analyst),
+    currency: str = Query(..., max_length=8),
+    q: str = Query("", max_length=200),
+    kind: str = Query("", max_length=8),
+    flags: str = Query("", max_length=80),
+    days: int = Query(90, ge=0, le=3650),
+    who: str = Query("", max_length=300),
+    limit: int = Query(50, ge=1, le=H.MAX_LIMIT),
+    offset: int = Query(0, ge=0),
+) -> dict[str, Any]:
+    """One page of the transaction list for one currency, with totals for the whole match."""
+    totals_sql, rows_sql, params = H.build_transactions_query(
+        currency=currency, q=q, kind=kind, flags=[f for f in flags.split(",") if f in H.FLAGS],
+        days=days, who=who, limit=limit, offset=offset,
+    )
+    totals = _one((totals_sql, params))
+    return {
+        "rows": _rows((rows_sql, params)),
+        "total": int(totals.get("total") or 0),
+        "net": totals.get("net") or 0,
+        "card_spend": totals.get("card_spend") or 0,
+        "currency": currency,
+    }

@@ -109,12 +109,18 @@ databases:
 
 
 navigation:
-  - label: Float Financial
-    path: /plugin/float-financial-analytics
-    icon: Wallet
+  - label: Home
+    path: /plugin/float-financial-analytics/home
+    icon: Home
+  - label: Overview
+    path: /plugin/float-financial-analytics/overview
+    icon: LayoutDashboard
 
 
 dashboards:
+  - name: home
+    label: Home
+    file: dashboards/home.yaml
   - name: overview
     label: Overview
     file: dashboards/overview.yaml
@@ -180,3 +186,5 @@ frontend:
       path: widget/dist/DataTable.js
     - name: FloatMonthlyBars
       path: widget/dist/FloatMonthlyBars.js
+    - name: FloatHome
+      path: widget/dist/FloatHome.js

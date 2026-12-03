@@ -38,6 +38,12 @@ A new first tab, built on the design of the Wise plugin's Home.
 
 - The Overview is now the second tab.
 
+### Fixed
+
+- The store module can be imported on its own. It relied on the sync script
+  or the routes having set up the import path first, which the authoring
+  kit's smoke test does not do. The installed plugin was not affected.
+
 ---
 
 ## [0.1.0] — 2026-09-27 — Float Financial Analytics (read-only)
