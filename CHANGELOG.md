@@ -17,12 +17,21 @@ so that reports, the Insights page and agents read it correctly.
   keep totals right: a card payment is in two tables and must be counted
   once, amounts are never added across currencies, a conversion is neither
   money in nor money out.
-- **Insight cards** on the host's Insights page: payments with no receipt,
-  payments stuck in review, bills past due, failed payments, reimbursements
-  waiting, a jump in card spend, cards nobody uses, a sync that has stopped.
-  Cards show counts and amounts only, never a merchant or a person.
-- **Eval questions** an agent should answer correctly from this data.
-- A test that fails when a column is added and not described.
+- **Ten insight cards** on the host's Insights page: card payments with no
+  receipt, payments the books have not finished with, bills past their due
+  date, payments that did not go through, employees waiting to be paid
+  back, card spend well above the usual, payments charged in another
+  currency, cards that can spend and are not used, a sync that could not
+  read everything, a sync that has stopped. Cards show counts, amounts and
+  dates per currency, never a merchant, a person or a memo.
+- **What only you can add.** The layer names the four things that explain a
+  payment and that only people at the company can fill in, all of them in
+  Float: a receipt, an accounting code, a vendor, a memo on a bill.
+- **Twelve eval questions** an agent should answer correctly from this data.
+- A test that fails when a column is added and not described, and that runs
+  every insight card against a real Postgres.
+
+The authoring kit's semantic score goes from 0 to 100 of 100.
 
 ## [0.2.0] — Home tab
 

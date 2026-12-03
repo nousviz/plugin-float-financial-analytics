@@ -108,6 +108,152 @@ databases:
       - float_sync_state
 
 
+# Datasets ────────────────────────────────────────────────────────────────────
+# What each table means, merged onto the data catalog by core and read by
+# agents. Column-level meaning lives in semantics.yaml; keep the two in step.
+# Fact tables carry a second paragraph of notes for agents: what one row is,
+# what is safe to add up, how to join.
+
+datasets:
+  - name: float_card_transactions
+    label: Card payments
+    semantic_type: fact
+    description: |-
+      Every payment made with a Float card and every refund a merchant sent
+      back, with the merchant, its category, the card, the person, the team,
+      how many receipts are attached and where the payment stands with
+      review and with the books.
+
+      Grain: one row per settled card payment (type CAPTURE) or refund (type
+      REFUND). The table to use for card spend. Spend is payments less
+      refunds: take abs(amount) and read the direction from type. Date by
+      transacted_at. Amounts are in the card's currency: never add across
+      currencies. The same payments are also in float_account_transactions
+      as CAPTURE and REFUND entries, so never add the two tables together.
+      Status columns keep changing for weeks and are refreshed for the last
+      60 days on every sync. Join float_cards on card_id, float_users on
+      user_id, float_teams on team_id, float_vendors on vendor_id.
+  - name: float_account_transactions
+    label: Account ledger
+    semantic_type: fact
+    description: |-
+      Every entry on the company's Float accounts: money brought in,
+      withdrawals, bill and direct payments, reimbursements paid, Float's
+      fees, cashback, interest, conversions between currencies, and every
+      card payment and refund.
+
+      Grain: one row per ledger entry. amount is signed: above zero adds to
+      the account, below zero takes from it. Card payments are here as type
+      CAPTURE and refunds as REFUND with none of the merchant detail; leave
+      those two types out whenever float_card_transactions is also counted.
+      A conversion is two rows in two currencies (FX_TRANSFER_DEBIT and
+      FX_TRANSFER_CREDIT) and is neither money in nor money out. Date by
+      created_at. Never add across currencies. Join float_accounts on
+      account_id.
+  - name: float_bills
+    label: Bills
+    semantic_type: fact
+    description: |-
+      Supplier invoices entered in Float to be approved and paid: who is
+      owed, how much, when it is due, and where the bill stands.
+
+      Grain: one row per bill, at its latest known status. amount is what
+      was invoiced, not what was paid: for money paid, add float_payments.
+      A bill is still owed when status is PENDING_APPROVAL,
+      PENDING_PAYMENT_APPROVAL, PENDING_PAYMENT or PAYMENT_FAILED, and
+      overdue when it is still owed and due_date has passed. Leave DRAFT and
+      VOID out of totals. Never add across currencies. float_payments joins
+      on resource_id = id where resource_type is BILL.
+  - name: float_payments
+    label: Payments on bills and reimbursements
+    semantic_type: fact
+    description: |-
+      Money sent, or scheduled to be sent, to settle a bill, a reimbursement
+      or a direct payment, with its status and, when it failed, why.
+
+      Grain: one row per payment; a bill can have several. Money has moved
+      only when status is FUNDS_WITHDRAWN or SENT; MARKED_AS_PAID was paid
+      outside Float. A payment made from a Float account is also an entry in
+      float_account_transactions (account_transaction_id): count one or the
+      other, not both. Date by payment_date. Never add across currencies.
+      Join float_bills or float_reimbursements on resource_id, according to
+      resource_type.
+  - name: float_reimbursements
+    label: Reimbursements
+    semantic_type: fact
+    description: |-
+      Reports of expenses that employees paid from their own pocket and
+      asked to be paid back: who asked, how much, whether it is approved and
+      whether it has been paid.
+
+      Grain: one row per report, at its latest known status, holding one or
+      more expenses (expense_count); the expenses themselves are inside raw.
+      amount is the total to pay back. The employee has been paid when
+      payment_status is SENT or MARKED_AS_PAID. Never add across currencies.
+      float_payments joins on resource_id = id where resource_type is
+      EXPENSE_REPORT.
+  - name: float_accounts
+    label: Accounts now
+    semantic_type: fact
+    description: |-
+      The company's accounts at Float and what each holds right now.
+
+      Grain: one row per account. A snapshot, overwritten on every sync, so
+      it has no history (see float_account_balance_daily). A DEBIT account
+      holds the company's own money; a CREDIT account is a line of credit.
+      Balances are in the account's own currency: never add them across
+      currencies, and never add a CREDIT balance to a DEBIT balance.
+  - name: float_account_balance_daily
+    label: Account balances by day
+    semantic_type: fact
+    description: |-
+      A daily record of each account's balance, built up by this plugin
+      because Float has no balance history: one row per account per day,
+      written on every sync, last sync of the day wins.
+
+      Grain: account x day (UTC). It starts on the day the plugin first
+      synced and has a gap for any day no sync ran; it cannot be backfilled.
+      These are levels, not flows: chart them or compare two days, never sum
+      them across days. Join float_accounts on account_id.
+  - name: float_cards
+    label: Cards
+    semantic_type: dimension
+    description: >-
+      One row per card: its name, who holds it, whether it is physical or
+      virtual, whether it can spend, its limit and what it can still spend
+      before the limit reloads. Re-read in full on every sync; a card deleted
+      in Float can remain listed. float_card_transactions joins on card_id.
+  - name: float_users
+    label: People
+    semantic_type: dimension
+    description: >-
+      One row per person with a Float login: email, name, role and the teams
+      they belong to. Personal data. Other tables join on user_id; team_ids
+      is an array matched against float_teams.id.
+  - name: float_teams
+    label: Teams
+    semantic_type: dimension
+    description: >-
+      One row per team in Float, with how many members and managers it has.
+      Used to split spend and to route approvals. Other tables carry the
+      team's name as team_name and, on card payments, its id as team_id.
+  - name: float_vendors
+    label: Vendors
+    semantic_type: dimension
+    description: >-
+      One row per supplier as the accounting system knows it, with the id
+      that system uses. Card payments point here with vendor_id once someone
+      or a rule has matched them. Not the same as a merchant, which is the
+      name the card network gives.
+  - name: float_sync_state
+    label: Sync bookkeeping
+    semantic_type: internal
+    description: >-
+      The plugin's own notes: when the last sync finished and what it wrote,
+      which datasets failed, and how far back each dataset has been fetched.
+      Not for analysis. Read last_sync to say how fresh the data is.
+
+
 navigation:
   - label: Home
     path: /plugin/float-financial-analytics/home
