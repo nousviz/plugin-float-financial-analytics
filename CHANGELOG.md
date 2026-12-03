@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [0.3.0] — What the data means
+
+Nothing on the Home or Overview tab changes. This release describes the data
+so that reports, the Insights page and agents read it correctly.
+
+### Added
+
+- **A description of every table and every column**, with the rules that
+  keep totals right: a card payment is in two tables and must be counted
+  once, amounts are never added across currencies, a conversion is neither
+  money in nor money out.
+- **Insight cards** on the host's Insights page: payments with no receipt,
+  payments stuck in review, bills past due, failed payments, reimbursements
+  waiting, a jump in card spend, cards nobody uses, a sync that has stopped.
+  Cards show counts and amounts only, never a merchant or a person.
+- **Eval questions** an agent should answer correctly from this data.
+- A test that fails when a column is added and not described.
+
 ## [0.2.0] — Home tab
 
 A new first tab, built on the design of the Wise plugin's Home.
