@@ -1,7 +1,7 @@
 """
 src/float_financial_analytics_client.py — Float Public API v1 HTTP client.
 
-Contract (docs-float-api/float-openapi-v1.json, fetched 2026-09-27 from
+Contract (Float's OpenAPI document, fetched 2026-09-27 from
 GET https://api.floatfinancial.com/v1/openapi):
 
   Auth    : Authorization: Bearer <API token>

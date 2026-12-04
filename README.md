@@ -116,7 +116,7 @@ It is **read-only**: it only issues GET requests and never changes anything in F
 
 Every table keeps the full API record in `raw` (JSONB). The sync is idempotent (upsert on Float's id). A dataset the token can't read is recorded in the run's `errors` and the rest still sync.
 
-The API contract is vendored at `docs-float-api/float-openapi-v1.json` (fetched 2026-09-27 from `GET https://api.floatfinancial.com/v1/openapi`).
+The API contract is Float's own OpenAPI document, which Float serves publicly at `GET https://api.floatfinancial.com/v1/openapi`; its guides are at https://docs.floatfinancial.com. The plugin was written against the copy fetched on 2026-09-27. Float's documents are Float's and are not copied into this repository.
 
 ---
 

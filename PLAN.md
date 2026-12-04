@@ -21,7 +21,7 @@ Reference: see `docs/08-sop-and-discipline.md` in the parent `nousviz-plugin-aut
 
 **Ticket.** John wants his Float Financial (floatfinancial.com) data inside NousViz: card spend, the account ledger, bills + payments, and reimbursements, on one consolidated Overview. No plugin exists yet.
 
-Evidence and API facts, all taken from the vendored spec `docs-float-api/float-openapi-v1.json` (fetched 2026-09-27 from the public `GET https://api.floatfinancial.com/v1/openapi`, 51 paths, OpenAPI 3.1):
+Evidence and API facts, all taken from Float's OpenAPI document (fetched 2026-09-27 from the public `GET https://api.floatfinancial.com/v1/openapi`, 51 paths, OpenAPI 3.1):
 - Auth: `Authorization: Bearer <token>` (securityScheme `bearerToken`).
 - Lists: `?page=<1-based>&page_size=<=1000>&created_at__gte=<ISO>&created_at__lte=<ISO>&order_by=created_at|-created_at`. Rows live under `items`. `pages`/`count` are present on most lists but **absent** on `/v1/account-transactions` and `/v1/payments`, so paging stops on a short page.
 - Money is `{value: int, currency}` with `value` in the currency's **smallest unit** (MoneyValueSchema).
@@ -117,13 +117,12 @@ money in and out, a "needs attention" panel whose items filter the list, a
 searchable transaction list with a detail panel), and he has asked for Float
 to follow the same design (2026-12-03).
 
-Evidence from a live install, counts only: 147 card transactions since June
-2026, every one with no receipt and every one still at the accounting stage
-IN_REVIEW; 184 ledger entries of five types; four accounts (a DEBIT and a
-CREDIT account in each of two currencies) with 68 daily balance snapshots
-each; card spend billed in one currency at merchants charging in three. The
-Overview shows "missing receipts" as a count on a tile, with no way to see
-which.
+Evidence from a live install: none of the card payments checked had a
+receipt and all were still at the accounting stage IN_REVIEW; the ledger held
+entries of five types; there was a DEBIT and a CREDIT account in each of two
+currencies, each with a daily balance history; card spend was billed in one
+currency at merchants charging in three. The Overview shows "missing
+receipts" as a count on a tile, with no way to see which.
 
 What differs from Wise, and why:
 - **One currency at a time.** Wise converts everything to a reporting

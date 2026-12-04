@@ -1,8 +1,8 @@
 """
 src/float_financial_analytics_mappers.py — Float API record → table row.
 
-Pure functions, no I/O, no SDK imports. Field paths come from the vendored
-spec (docs-float-api/float-openapi-v1.json). Every mapper tolerates missing
+Pure functions, no I/O, no SDK imports. Field paths come from Float's
+OpenAPI document (GET https://api.floatfinancial.com/v1/openapi). Every mapper tolerates missing
 or null nested objects: the spec marks many of them nullable.
 
 Money: Float sends integer minor units. Each row keeps `*_minor` (exact, as
