@@ -3,7 +3,7 @@
 
 name: float-financial-analytics
 display_name: Float Financial Analytics
-version: 0.3.0
+version: 0.4.0
 description: >
   Card spend, account ledger, bills, payments and reimbursements from Float
   Financial, on one read-only Overview.
@@ -36,6 +36,9 @@ long_description: |
   - **Reimbursements**: out-of-pocket reports and where each one stands
   - **Reference data**: accounts (with a daily balance snapshot), cards,
     users, teams and vendors
+
+  **Export to CSV.** The Home tab's transaction list, bills, payments and
+  reimbursements download as files a spreadsheet opens directly.
 
   **Read-only.** The plugin only reads from Float; it never changes
   anything there. **Multi-currency safe.** Amounts are never added

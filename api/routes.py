@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 
 from nousviz_sdk import get_pg_conn, log_event
 
@@ -27,6 +28,7 @@ _PLUGIN_SRC = Path(__file__).resolve().parent.parent / "src"
 if str(_PLUGIN_SRC) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_SRC))
 
+import float_financial_analytics_export as X  # noqa: E402
 import float_financial_analytics_home as H  # noqa: E402
 import float_financial_analytics_store as st  # noqa: E402
 from float_financial_analytics_client import FloatError  # noqa: E402
@@ -34,7 +36,7 @@ from float_financial_analytics_client import FloatError  # noqa: E402
 
 router = APIRouter()
 PLUGIN_SLUG = "float-financial-analytics"
-PLUGIN_VERSION = "0.3.0"   # bump alongside plugin.yaml version
+PLUGIN_VERSION = "0.4.0"   # bump alongside plugin.yaml version
 BASE = f"/plugins/{PLUGIN_SLUG}"
 
 
@@ -255,3 +257,53 @@ def transactions(
         "card_spend": totals.get("card_spend") or 0,
         "currency": currency,
     }
+
+
+@router.get(f"{BASE}/export")
+def export_csv(
+    identity: Any = Depends(_require_analyst),
+    what: str = Query("transactions", max_length=20),
+    currency: str = Query("", max_length=8),
+    q: str = Query("", max_length=200),
+    kind: str = Query("", max_length=8),
+    flags: str = Query("", max_length=80),
+    days: int = Query(90, ge=0, le=3650),
+    who: str = Query("", max_length=300),
+) -> Response:
+    """One CSV file, as a download. See src/float_financial_analytics_export.py.
+
+    `transactions` goes through the same filter as the list on Home, so the
+    file holds exactly the rows the page counts. An empty currency means every
+    currency. Behind the same sign-in check as the page, never cached.
+    """
+    if what not in X.EXPORTS:
+        raise HTTPException(status_code=400, detail=f"Unknown export. Choose one of: {', '.join(X.EXPORTS)}")
+    sql, params = X.build(
+        what, currency=currency, q=q, kind=kind,
+        flags=[f for f in flags.split(",") if f in H.FLAGS], days=days, who=who,
+    )
+    with get_pg_conn() as conn:
+        cur = conn.cursor()
+        cur.execute(sql, params)
+        header = [d[0] for d in cur.description]
+        rows = cur.fetchall()
+    cut = len(rows) > X.MAX_ROWS
+    rows = rows[: X.MAX_ROWS]
+    name = X.filename(what, currency, days, datetime.now(timezone.utc).date())
+    # What left, and how much of it. Never the contents.
+    who_asked = identity.get("email") if isinstance(identity, dict) else getattr(identity, "email", None)
+    log_event("info", f"Float export: {what}, {len(rows)} rows", detail={
+        "what": what, "rows": len(rows), "currency": currency or "all", "days": days,
+        "filtered": bool(q or kind or flags or who), "cut_short": cut, "by": who_asked,
+    })
+    return Response(
+        content=X.csv_text(header, rows).encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+            "X-Export-Rows": str(len(rows)),
+            "X-Export-Cut-Short": "1" if cut else "0",
+        },
+    )
+

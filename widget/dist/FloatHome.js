@@ -27,6 +27,7 @@ var panelStyle = {
 // FloatHome.tsx
 import { Fragment, jsx, jsxs } from "/api/widget-runtime/react-jsx-runtime.js";
 var PAGE = 50;
+var PERIOD_LABEL = { 30: "last 30 days", 90: "last 90 days", 365: "last 12 months", 0: "all time" };
 var KIND_LABEL = { card: "Card", in: "Money in", out: "Money out", fx: "Converted" };
 var KIND_COLOR = { card: NEGATIVE, in: POSITIVE, out: NEGATIVE, fx: T.primary };
 var FLAG_LABEL = {
@@ -126,7 +127,7 @@ function Flow({ flow, currency }) {
   ] });
 }
 var CSS = `
-.fh { display: grid; gap: 14px; color: ${T.foreground}; font-size: 14px; }
+.fh { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; color: ${T.foreground}; font-size: 14px; }
 .fh * { box-sizing: border-box; }
 .fh-num { font-variant-numeric: tabular-nums; font-feature-settings: "tnum"; }
 .fh-muted { color: ${T.muted}; }
@@ -162,6 +163,13 @@ var CSS = `
 .fh-chip[aria-pressed="true"] { border-color: ${T.primary}; }
 .fh button:focus-visible, .fh input:focus-visible, .fh tr:focus-visible, .fh a:focus-visible { outline: 2px solid ${T.primary}; outline-offset: 2px; }
 .fh-scroll { overflow-x: auto; margin-top: 10px; }
+.fh-headtools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fh-menu { margin-top: 10px; border: 1px solid ${T.border}; border-radius: 8px; overflow: hidden; }
+.fh-menu button { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 12px; width: 100%; text-align: left; font: inherit; font-size: 13px; padding: 8px 12px; border: 0; border-top: 1px solid ${T.border}; background: none; color: ${T.foreground}; cursor: pointer; }
+.fh-menu button:first-child { border-top: 0; }
+.fh-menu button:hover:not(:disabled) { background: ${FILL}; }
+.fh-menu button:disabled { opacity: 0.6; cursor: default; }
+.fh-menu-note { padding: 8px 12px; border-top: 1px solid ${T.border}; }
 .fh table { width: 100%; border-collapse: collapse; min-width: 760px; }
 .fh th { text-align: left; font-size: 12px; font-weight: 500; color: ${T.muted}; padding: 8px 10px; border-bottom: 1px solid ${T.border}; white-space: nowrap; }
 .fh td { padding: 10px; border-bottom: 1px solid ${T.border}; vertical-align: top; }
@@ -198,6 +206,9 @@ function FloatHome(props) {
   const [by, setBy] = useState("merchant");
   const [selected, setSelected] = useState(null);
   const [history, setHistory] = useState(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exporting, setExporting] = useState(null);
+  const [exportNote, setExportNote] = useState(null);
   const listRef = useRef(null);
   const seq = useRef(0);
   useEffect(() => {
@@ -246,6 +257,39 @@ function FloatHome(props) {
   useEffect(() => {
     load(0);
   }, [load]);
+  const download = useCallback(async (what, scope) => {
+    const p = new URLSearchParams({ what, days: String(days) });
+    if (scope === "view" && currency) p.set("currency", currency);
+    if (what === "transactions") {
+      if (q) p.set("q", q);
+      if (kind !== "all") p.set("kind", kind);
+      if (flags.length) p.set("flags", flags.join(","));
+    }
+    setExporting(`${what}:${scope}`);
+    setExportNote(null);
+    try {
+      const r = await window.NousViz.widgets.apiFetch(`${base}/export?${p.toString()}`);
+      if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `HTTP ${r.status}`);
+      const blob = await r.blob();
+      const name = /filename="([^"]+)"/.exec(r.headers.get("Content-Disposition") ?? "")?.[1] ?? `float-${what}.csv`;
+      const rows = Number(r.headers.get("X-Export-Rows"));
+      const cut = r.headers.get("X-Export-Cut-Short") === "1";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1e4);
+      const count = Number.isFinite(rows) ? `${rows.toLocaleString()} ${rows === 1 ? "row" : "rows"}` : "file";
+      setExportNote(cut ? { ok: false, text: `Saved ${name}: the first ${count} only. Narrow the period to get the rest.` } : { ok: true, text: `Saved ${name} (${count}).` });
+    } catch (e) {
+      setExportNote({ ok: false, text: `Could not export: ${e instanceof Error ? e.message : "unknown error"}` });
+    } finally {
+      setExporting(null);
+    }
+  }, [base, currency, q, kind, days, flags]);
   useEffect(() => {
     setHistory(null);
     if (!selected?.who || !currency || selected.kind !== "card") return;
@@ -452,7 +496,23 @@ function FloatHome(props) {
       /* @__PURE__ */ jsxs("section", { style: panelStyle, ref: listRef, children: [
         /* @__PURE__ */ jsxs("div", { className: "fh-head", children: [
           /* @__PURE__ */ jsx("h3", { className: "fh-h", children: "Transactions" }),
-          /* @__PURE__ */ jsx("div", { className: "fh-seg", role: "group", "aria-label": "Period", children: [[30, "30 days"], [90, "90 days"], [365, "12 months"], [0, "All"]].map(([v, label]) => /* @__PURE__ */ jsx("button", { type: "button", "aria-pressed": days === v, onClick: () => setDays(v), children: label }, v)) })
+          /* @__PURE__ */ jsxs("div", { className: "fh-headtools", children: [
+            /* @__PURE__ */ jsx("div", { className: "fh-seg", role: "group", "aria-label": "Period", children: [[30, "30 days"], [90, "90 days"], [365, "12 months"], [0, "All"]].map(([v, label]) => /* @__PURE__ */ jsx("button", { type: "button", "aria-pressed": days === v, onClick: () => setDays(v), children: label }, v)) }),
+            /* @__PURE__ */ jsx("button", { type: "button", className: "fh-chip", "aria-expanded": exportOpen, "aria-controls": "fh-export-menu", onClick: () => setExportOpen((o) => !o), children: "Export CSV" })
+          ] })
+        ] }),
+        exportOpen && /* @__PURE__ */ jsxs("div", { className: "fh-menu", id: "fh-export-menu", role: "group", "aria-label": "Export CSV", children: [
+          [
+            ["transactions", "view", "These transactions", `${page ? page.total.toLocaleString() : "\u2026"} in ${cur}, exactly what the filters below show`],
+            ["transactions", "all", "Same filters, every currency", "one file, the currency on every row"],
+            ["bills", "all", "Bills", `${PERIOD_LABEL[days] ?? "this period"}, with what has been paid on each`],
+            ["payments", "all", "Payments on bills and reimbursements", PERIOD_LABEL[days] ?? "this period"],
+            ["reimbursements", "all", "Reimbursements", PERIOD_LABEL[days] ?? "this period"]
+          ].map(([what, scope, label, hint]) => /* @__PURE__ */ jsxs("button", { type: "button", disabled: exporting !== null, onClick: () => download(what, scope), children: [
+            /* @__PURE__ */ jsx("span", { children: exporting === `${what}:${scope}` ? "Preparing\u2026" : label }),
+            /* @__PURE__ */ jsx("span", { className: "fh-muted fh-small", children: hint })
+          ] }, `${what}:${scope}`)),
+          exportNote && /* @__PURE__ */ jsx("div", { className: "fh-menu-note fh-small", role: "status", style: { color: exportNote.ok ? T.muted : WARN }, children: exportNote.text })
         ] }),
         /* @__PURE__ */ jsxs("div", { className: "fh-tools", children: [
           /* @__PURE__ */ jsx(
